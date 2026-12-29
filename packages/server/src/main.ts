@@ -8,6 +8,7 @@ import { createAmdProbe } from './host/amd.ts';
 import { createNvidiaProbe } from './host/nvidia.ts';
 import { createSimulatedProbe } from './host/simulated.ts';
 import { createKiln } from './kiln.ts';
+import { PortManager } from './proxy/ports.ts';
 import { DockerRuntime } from './runtime/docker.ts';
 import { SimulatedRuntime } from './runtime/simulated.ts';
 
@@ -36,7 +37,10 @@ const kiln = await createKiln({
   podPorts: config.podPorts,
 });
 const auth = new AuthService(db);
-const app = await buildApp({ kiln, auth, keys: new KeyService(db), logger: true });
+const keys = new KeyService(db);
+const ports = new PortManager(kiln, auth, keys);
+const app = await buildApp({ kiln, auth, keys, ports, logger: { level: 'info' } });
+await ports.sync();
 await app.listen({ host: '0.0.0.0', port: config.port });
 kiln.start();
 
@@ -46,6 +50,7 @@ if (code) console.log(`\n  Welcome to Podkiln. Setup code: ${code}\n`);
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, async () => {
     await app.close();
+    await ports.close();
     await kiln.close();
     await runtime.close();
     await db.$client.end({ timeout: 5 });

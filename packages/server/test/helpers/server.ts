@@ -3,6 +3,7 @@ import type { FastifyInstance, InjectOptions } from 'fastify';
 import { buildApp } from '../../src/app.ts';
 import { AuthService } from '../../src/auth/auth.ts';
 import { KeyService } from '../../src/auth/keys.ts';
+import { PortManager } from '../../src/proxy/ports.ts';
 import { type TestKiln, testKiln } from './kiln.ts';
 
 export const PASSWORD = 'correct horse battery';
@@ -12,6 +13,7 @@ export type TestServer = {
   app: FastifyInstance;
   auth: AuthService;
   keys: KeyService;
+  ports: PortManager;
   /** Everything the server logged. */
   log(): string;
   /** Starts listening and returns the base address. */
@@ -35,7 +37,8 @@ export async function testServer(options: Parameters<typeof testKiln>[0] = {}): 
       done();
     },
   });
-  const app = await buildApp({ kiln: k, auth, keys, logger: { level: 'info', stream } });
+  const ports = new PortManager(k, auth, keys);
+  const app = await buildApp({ kiln: k, auth, keys, ports, logger: { level: 'info', stream } });
   let cookie: string | null = null;
   let key: string | null = null;
   const server: TestServer = {
@@ -43,6 +46,7 @@ export async function testServer(options: Parameters<typeof testKiln>[0] = {}): 
     app,
     auth,
     keys,
+    ports,
     log: () => text,
     async listen() {
       return app.listen({ host: '127.0.0.1', port: 0 });
@@ -67,8 +71,21 @@ export async function testServer(options: Parameters<typeof testKiln>[0] = {}): 
     },
     async close() {
       await app.close();
+      await ports.close();
       await k.close();
     },
   };
   return server;
+}
+
+/** Reads a stream until the text appears; fails when the stream ends without it. */
+export async function readUntil(res: Response, text: string): Promise<string> {
+  const reader = res.body?.pipeThrough(new TextDecoderStream()).getReader();
+  let seen = '';
+  while (!seen.includes(text)) {
+    const next = await reader?.read();
+    if (!next || next.done) throw new Error(`The stream ended without ${text}: ${seen}`);
+    seen += next.value;
+  }
+  return seen;
 }

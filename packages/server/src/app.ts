@@ -2,19 +2,33 @@ import cookie from '@fastify/cookie';
 import swagger from '@fastify/swagger';
 import { PodkilnError } from '@podkiln/shared';
 import { sql } from 'drizzle-orm';
-import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { AuthService } from './auth/auth.ts';
 import { createGuard } from './auth/guard.ts';
 import type { KeyService } from './auth/keys.ts';
 import type { Kiln } from './kiln.ts';
+import { redactUrl, registerEndpoint } from './proxy/endpoint.ts';
+import type { PortManager } from './proxy/ports.ts';
 import { adminRoutes } from './routes/admin.ts';
 import { authRoutes } from './routes/auth.ts';
 
-export type AppDeps = { kiln: Kiln; auth: AuthService; keys: KeyService; logger?: FastifyServerOptions['logger'] };
+export type AppDeps = {
+  kiln: Kiln;
+  auth: AuthService;
+  keys: KeyService;
+  ports: PortManager;
+  logger?: { level: string; stream?: { write(line: string): void } } | false;
+};
 
-export async function buildApp({ kiln, auth, keys, logger = false }: AppDeps): Promise<FastifyInstance> {
-  const app = Fastify({ logger, forceCloseConnections: true });
+export async function buildApp({ kiln, auth, keys, ports, logger = false }: AppDeps): Promise<FastifyInstance> {
+  const app = Fastify({
+    forceCloseConnections: true,
+    logger: logger && {
+      ...logger,
+      serializers: { req: (req: FastifyRequest) => ({ method: req.method, url: redactUrl(req.url), client: req.ip }) },
+    },
+  });
   const guard = createGuard(auth, keys);
 
   app.setValidatorCompiler(({ schema }) => (data) => {
@@ -62,6 +76,7 @@ export async function buildApp({ kiln, auth, keys, logger = false }: AppDeps): P
   app.get('/api/openapi.json', { schema: { hide: true } }, async () => app.swagger());
 
   await app.register(authRoutes(auth, guard), { prefix: '/api/auth' });
-  await app.register(adminRoutes(kiln, keys, guard), { prefix: '/api/admin' });
+  await app.register(adminRoutes(kiln, keys, guard, ports), { prefix: '/api/admin' });
+  registerEndpoint(app, kiln);
   return app;
 }

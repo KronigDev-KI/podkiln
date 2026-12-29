@@ -5,6 +5,7 @@ import type { Guard } from '../auth/guard.ts';
 import type { KeyService } from '../auth/keys.ts';
 import type { StartRequest } from '../coordinator/coordinator.ts';
 import type { Kiln } from '../kiln.ts';
+import type { PortManager } from '../proxy/ports.ts';
 import { openStream } from './sse.ts';
 
 const Id = z.strictObject({ id: z.uuid() });
@@ -21,7 +22,7 @@ const KeyInput = z
     message: 'app keys need an app, admin keys must not have one',
   });
 
-export function adminRoutes(kiln: Kiln, keys: KeyService, guard: Guard): FastifyPluginAsync {
+export function adminRoutes(kiln: Kiln, keys: KeyService, guard: Guard, ports: PortManager): FastifyPluginAsync {
   const { templates, pods, apps, coordinator, settings, audit } = kiln;
 
   /** Starts by hand: anything that would stop another pod comes back as a question. */
@@ -66,6 +67,10 @@ export function adminRoutes(kiln: Kiln, keys: KeyService, guard: Guard): Fastify
   return async (app) => {
     // Before the body is even parsed, so strangers learn nothing about it.
     app.addHook('onRequest', guard.admin);
+    // Pods come and go only through these routes; their ports follow.
+    app.addHook('onSend', async (req) => {
+      if (req.method !== 'GET' && req.routeOptions.url?.startsWith('/api/admin/pods')) await ports.sync();
+    });
 
     // Templates
     {

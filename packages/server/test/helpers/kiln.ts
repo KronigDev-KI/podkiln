@@ -22,7 +22,14 @@ export type TestKiln = Kiln & {
 };
 
 /** Podkiln on a simulated 128 GB machine with a real database and a clock the test controls. */
-export async function testKiln(options: { loadMs?: number; tokenMs?: number } = {}): Promise<TestKiln> {
+export async function testKiln({
+  podPorts = { from: 0, to: 0 },
+  ...options
+}: {
+  loadMs?: number;
+  tokenMs?: number;
+  podPorts?: { from: number; to: number };
+} = {}): Promise<TestKiln> {
   const ctx = await withTestDb();
   const sim = new SimulatedRuntime({ totalMB: 128_000, loadMs: 0, ...options });
   const time = { now: Date.now() };
@@ -36,7 +43,7 @@ export async function testKiln(options: { loadMs?: number; tokenMs?: number } = 
       probe: createSimulatedProbe(sim),
       secretKey,
       mountRoots: [join(tmpdir(), 'podkiln-test-data')],
-      podPorts: { from: 0, to: 0 },
+      podPorts,
       now: () => time.now,
       readyPollMs: 5,
       adapterFor: (pod) => {

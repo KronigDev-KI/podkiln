@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { type TestServer, testServer } from './helpers/server.ts';
+import { readUntil, type TestServer, testServer } from './helpers/server.ts';
 
 let s: TestServer;
 beforeEach(async () => {
@@ -144,10 +144,8 @@ describe('settings, events and docs', () => {
     const base = await s.listen();
     const abort = new AbortController();
     const res = await fetch(`${base}/api/admin/events`, { headers: { cookie: await s.login() }, signal: abort.signal });
-    const reader = res.body?.pipeThrough(new TextDecoderStream()).getReader();
-    let text = '';
     void s.k.ready(id);
-    while (!text.includes('"state":"ready"')) text += (await reader?.read())?.value ?? '';
+    const text = await readUntil(res, '"state":"ready"');
     expect(text).toContain(`data: {"type":"pod","podId":"${id}","state":"starting"}`);
     abort.abort();
   });
