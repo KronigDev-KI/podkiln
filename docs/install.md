@@ -10,7 +10,7 @@
 ## First start
 
 ```bash
-git clone <address of this repository> podkiln && cd podkiln
+git clone https://github.com/KronigDev/podkiln.git && cd podkiln
 sudo mkdir -p /srv/podkiln && sudo chown 1000:1000 /srv/podkiln
 ./scripts/install.sh
 docker compose up -d --build
