@@ -1,3 +1,4 @@
+import { mkdir } from 'node:fs/promises';
 import type { Readable } from 'node:stream';
 import { PodkilnError } from '@podkiln/shared';
 import Docker from 'dockerode';
@@ -72,7 +73,9 @@ export class DockerRuntime implements Runtime {
               (all.reduce((s, l) => s + l.current, 0) / all.reduce((s, l) => s + l.total, 0)) * 99,
             );
             // New layers raise the total; never let the bar jump back.
-            if (percent > shown) onProgress((shown = percent));
+            if (percent <= shown) return;
+            shown = percent;
+            onProgress(percent);
           },
         );
       });
@@ -101,6 +104,7 @@ export class DockerRuntime implements Runtime {
 
   async start(pod: ResolvedPod): Promise<{ containerId: string; address: string }> {
     await this.stop(pod.id, 0);
+    await Promise.all(pod.volumes.map((v) => mkdir(v.host, { recursive: true })));
     const container = await this.#docker.createContainer({
       name: hostname(pod.id),
       Hostname: hostname(pod.id),

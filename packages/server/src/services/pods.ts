@@ -1,0 +1,245 @@
+import {
+  type EnvVar,
+  type ModelRole,
+  PodkilnError,
+  PodSpec,
+  type PodState,
+  renderEnv,
+  renderText,
+  type TemplateSpec,
+  type Vars,
+} from '@podkiln/shared';
+import { asc, eq, isNotNull } from 'drizzle-orm';
+import type { Db } from '../db/client.ts';
+import { models, podModels, pods } from '../db/schema.ts';
+import { needMB } from '../planner/memory.ts';
+import { checkMount } from '../runtime/mounts.ts';
+import type { ResolvedPod } from '../runtime/types.ts';
+import { maskEnv, openEnv, sealEnv } from './env.ts';
+import type { TemplateService } from './templates.ts';
+
+type Row = typeof pods.$inferSelect;
+/** The template as it was when the pod was made, plus the pod's own values. */
+type Stored = { template: TemplateSpec; env: EnvVar[] };
+type Model = { id: string; role: ModelRole; name: string; path: string; sizeBytes: number };
+
+export type PodFlags = Partial<Pick<PodSpec, 'name' | 'protected' | 'idleLimitSec' | 'idleStopSec' | 'manualMB'>>;
+
+/** Loaded models need a little more room than their files. */
+const MODEL_OVERHEAD = 1.08;
+const estimate = (template: TemplateSpec, list: Model[]) =>
+  template.memoryMB + Math.ceil((list.reduce((sum, m) => sum + m.sizeBytes, 0) / 1024 / 1024) * MODEL_OVERHEAD);
+
+const isActive = (state: PodState) =>
+  state === 'starting' || state === 'ready' || state === 'stopping' || state === 'queued';
+
+export class PodService {
+  readonly #db: Db;
+  readonly #key: Buffer;
+  readonly #roots: string[];
+  readonly #templates: TemplateService;
+  readonly #ports: { from: number; to: number };
+
+  constructor(
+    db: Db,
+    key: Buffer,
+    mountRoots: string[],
+    ports: { from: number; to: number },
+    templates: TemplateService,
+  ) {
+    this.#db = db;
+    this.#key = key;
+    this.#roots = mountRoots;
+    this.#ports = ports;
+    this.#templates = templates;
+  }
+
+  async list() {
+    const rows = await this.#db.select().from(pods).orderBy(asc(pods.name));
+    return Promise.all(rows.map((r) => this.#view(r)));
+  }
+
+  async get(id: string) {
+    return this.#view(await this.row(id));
+  }
+
+  async row(id: string): Promise<Row> {
+    const [row] = await this.#db.select().from(pods).where(eq(pods.id, id));
+    if (!row) throw new PodkilnError('pod_not_found', 'No such pod', { id });
+    return row;
+  }
+
+  async create(input: PodSpec) {
+    const spec = PodSpec.parse(input);
+    const template = (await this.#templates.row(spec.templateId)).spec as TemplateSpec;
+    const list = await this.#loadModels(spec.models);
+    const stored: Stored = { template, env: sealEnv(spec.env, [], this.#key) };
+    const { env: _env, models: _models, ...columns } = spec;
+    const id = await this.#db.transaction(async (tx) => {
+      const port = template.ports[0]?.web ? await this.#freePort(tx as unknown as Db) : null;
+      const [row] = await tx
+        .insert(pods)
+        .values({ ...columns, spec: stored, port, estimateMB: estimate(template, list) })
+        .returning({ id: pods.id });
+      const podId = row?.id ?? '';
+      if (list.length) await tx.insert(podModels).values(list.map((m) => ({ podId, modelId: m.id, role: m.role })));
+      return podId;
+    });
+    return this.get(id);
+  }
+
+  /** These settings may change while the pod runs. */
+  async update(id: string, flags: PodFlags) {
+    await this.row(id);
+    await this.#db
+      .update(pods)
+      .set({ ...flags, updatedAt: new Date() })
+      .where(eq(pods.id, id));
+    return this.get(id);
+  }
+
+  /** Replaces env values and models; only while the pod is stopped. */
+  async configure(id: string, config: Pick<PodSpec, 'env' | 'models'>) {
+    const row = await this.#stoppedRow(id);
+    const old = row.spec as Stored;
+    const list = await this.#loadModels(config.models);
+    await this.#db.transaction(async (tx) => {
+      await tx.delete(podModels).where(eq(podModels.podId, id));
+      if (list.length) await tx.insert(podModels).values(list.map((m) => ({ podId: id, modelId: m.id, role: m.role })));
+      await tx
+        .update(pods)
+        .set({
+          spec: { ...old, env: sealEnv(config.env, old.env, this.#key) },
+          estimateMB: estimate(old.template, list),
+          measuredPeakMB: null,
+          updatedAt: new Date(),
+        })
+        .where(eq(pods.id, id));
+    });
+    return this.get(id);
+  }
+
+  async updateFromTemplate(id: string) {
+    const row = await this.#stoppedRow(id);
+    if (!row.templateId) throw new PodkilnError('template_not_found', 'The template of this pod was deleted');
+    const template = (await this.#templates.row(row.templateId)).spec as TemplateSpec;
+    await this.#db
+      .update(pods)
+      .set({
+        spec: { ...(row.spec as Stored), template },
+        port: template.ports[0]?.web ? (row.port ?? (await this.#freePort(this.#db))) : null,
+        estimateMB: estimate(template, await this.#models(id)),
+        measuredPeakMB: null,
+        updatedAt: new Date(),
+      })
+      .where(eq(pods.id, id));
+    return this.get(id);
+  }
+
+  async remove(id: string): Promise<void> {
+    await this.#stoppedRow(id);
+    await this.#db.delete(pods).where(eq(pods.id, id));
+  }
+
+  /** Written by the coordinator, which alone decides about states. */
+  async setState(
+    id: string,
+    state: PodState,
+    over: { error?: string | null; containerId?: string | null; address?: string | null } = {},
+  ) {
+    await this.#db
+      .update(pods)
+      .set({ state, error: null, ...over, ...(state === 'ready' && { startedAt: new Date() }) })
+      .where(eq(pods.id, id));
+  }
+
+  async recordPeak(id: string, mb: number): Promise<void> {
+    await this.#db.update(pods).set({ measuredPeakMB: mb }).where(eq(pods.id, id));
+  }
+
+  async resolve(id: string): Promise<ResolvedPod> {
+    const row = await this.row(id);
+    const { template, env } = row.spec as Stored;
+    const list = await this.#models(id);
+    const modelsAt = template.volumes.find((v) => v.host === 'models')?.container ?? '/models';
+    const vars: Vars = { 'pod.name': row.name };
+    for (const m of list) {
+      vars[`model.${m.role}.name`] = m.name;
+      vars[`model.${m.role}.path`] = `${modelsAt.replace(/\/$/, '')}/${m.path}`;
+    }
+    const own = new Set(env.map((e) => e.name));
+    const merged = openEnv([...template.env.filter((e) => !own.has(e.name)), ...env], this.#key);
+    return {
+      id,
+      name: row.name,
+      image: template.image,
+      ...(template.command && { command: template.command.map((c) => renderText(c, vars)) }),
+      env: renderEnv(merged, vars),
+      volumes: await Promise.all(
+        template.volumes.map(async (v) => ({ ...v, host: await checkMount(v.host, this.#roots) })),
+      ),
+      gpu: template.gpu,
+      containerPort: template.ports[0]?.container ?? 80,
+      adapter: template.adapter,
+      models: list.map(({ role, name }) => ({ role, name })),
+      ...(template.healthPath && { healthPath: template.healthPath }),
+      memoryMB: needMB(row).mb,
+      graceSec: template.graceSec,
+      startTimeoutSec: template.startTimeoutSec,
+    };
+  }
+
+  async #view(row: Row) {
+    const { spec, ...rest } = row;
+    const { template, env } = spec as Stored;
+    return {
+      ...rest,
+      need: needMB(row),
+      image: template.image,
+      adapter: template.adapter,
+      env: maskEnv(env),
+      models: (await this.#models(row.id)).map(({ id, role, name }) => ({ id, role, name })),
+    };
+  }
+
+  async #stoppedRow(id: string): Promise<Row> {
+    const row = await this.row(id);
+    if (isActive(row.state)) throw new PodkilnError('pod_running', 'Stop the pod first', { id, state: row.state });
+    return row;
+  }
+
+  #models(podId: string): Promise<Model[]> {
+    return this.#db
+      .select({
+        id: models.id,
+        role: podModels.role,
+        name: models.name,
+        path: models.path,
+        sizeBytes: models.sizeBytes,
+      })
+      .from(podModels)
+      .innerJoin(models, eq(models.id, podModels.modelId))
+      .where(eq(podModels.podId, podId))
+      .orderBy(asc(podModels.role), asc(models.name));
+  }
+
+  async #loadModels(wanted: PodSpec['models']): Promise<Model[]> {
+    return Promise.all(
+      wanted.map(async ({ modelId, role }) => {
+        const [m] = await this.#db.select().from(models).where(eq(models.id, modelId));
+        if (!m) throw new PodkilnError('not_found', 'No such model', { id: modelId });
+        return { id: m.id, role, name: m.name, path: m.path, sizeBytes: m.sizeBytes };
+      }),
+    );
+  }
+
+  async #freePort(db: Db): Promise<number | null> {
+    const { from, to } = this.#ports;
+    if (to === 0) return null; // ports are switched off
+    const taken = new Set(
+      (await db.select({ port: pods.port }).from(pods).where(isNotNull(pods.port))).map((r) => r.port),
+    );
+    for (let port = from; port <= to; port++) if (!taken.has(port)) return port;
+    throw new PodkilnError('no_free_port', 'Every pod port is taken', { from, to });
+  }
+}

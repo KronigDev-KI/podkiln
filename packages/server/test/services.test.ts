@@ -1,0 +1,136 @@
+import { randomBytes } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { apiKeys, apps, models, pods, templates } from '../src/db/schema.ts';
+import { decryptSecret, encryptSecret } from '../src/services/secrets.ts';
+import { type TestKiln, testKiln } from './helpers/kiln.ts';
+
+describe('secrets', () => {
+  const key = randomBytes(32);
+  test('round trip, with a different box every time', () => {
+    const box = encryptSecret('hush', key);
+    expect(decryptSecret(box, key)).toBe('hush');
+    expect(encryptSecret('hush', key)).not.toBe(box);
+  });
+  test('a tampered box or another key fails', () => {
+    const box = Buffer.from(encryptSecret('hush', key), 'base64');
+    box[box.length - 1] = (box[box.length - 1] ?? 0) ^ 1;
+    expect(() => decryptSecret(box.toString('base64'), key)).toThrow();
+    expect(() => decryptSecret(encryptSecret('hush', key), randomBytes(32))).toThrow();
+  });
+});
+
+describe('templates, pods and apps', () => {
+  let k: TestKiln;
+  beforeAll(async () => {
+    k = await testKiln();
+  });
+  afterAll(() => k.close());
+
+  const spec = (over = {}) =>
+    ({
+      image: 'example/tool:1',
+      adapter: 'koboldcpp',
+      ports: [{ container: 5001 }],
+      memoryMB: 1000,
+      volumes: [{ host: 'models', container: '/m', readOnly: true }],
+      env: [
+        { name: 'TOKEN', value: 'hush', kind: 'secret' },
+        {
+          name: 'ARGS',
+          value: '--model {{model.text.path}}{{#model.image}} --sdmodel {{model.image.path}}{{/model.image}}',
+          kind: 'placeholder',
+        },
+      ],
+      ...over,
+    }) as never;
+  const model = async (name: string, gb: number) => {
+    const [m] = await k.db
+      .insert(models)
+      .values({ name, path: `text/${name}.gguf`, sizeBytes: gb * 1024 ** 3 })
+      .returning();
+    return m?.id ?? '';
+  };
+
+  test('secret values are encrypted at rest, hidden from reads and kept on update', async () => {
+    const t = await k.templates.create({ name: 'S', spec: spec() });
+    expect(JSON.stringify(await k.db.select().from(templates))).not.toContain('hush');
+    expect(JSON.stringify(t)).not.toContain('hush');
+    expect(t.spec.env[0]).toEqual({ name: 'TOKEN', kind: 'secret', set: true });
+
+    await k.templates.update(t.id, { name: 'S2', spec: spec({ env: [{ name: 'TOKEN', kind: 'secret' }] }) });
+    const pod = await k.pods.create({ name: 'P', templateId: t.id } as never);
+    expect((await k.pods.resolve(pod.id)).env).toEqual({ TOKEN: 'hush' });
+    expect(JSON.stringify(await k.db.select().from(pods))).not.toContain('hush');
+  });
+
+  test('resolves models, own env values and memory', async () => {
+    const t = await k.templates.create({ name: 'M', spec: spec() });
+    const modelId = await model('tiny', 10);
+    const pod = await k.pods.create({
+      name: 'P',
+      templateId: t.id,
+      models: [{ modelId, role: 'text' }],
+      env: [{ name: 'EXTRA', value: '1', kind: 'plain' }],
+    } as never);
+    const r = await k.pods.resolve(pod.id);
+    expect(r.env).toEqual({ TOKEN: 'hush', ARGS: '--model /m/text/tiny.gguf', EXTRA: '1' });
+    expect(r.models).toEqual([{ role: 'text', name: 'tiny' }]);
+    expect(r.volumes[0]?.host).toMatch(/podkiln-test-data[\\/]models$/);
+    expect(pod.need).toEqual({ mb: 1000 + Math.ceil(10 * 1024 * 1.08), source: 'estimate' });
+  });
+
+  test('a template edit reaches a pod only on request', async () => {
+    const t = await k.templates.create({ name: 'T', spec: spec({ env: [] }) });
+    const pod = await k.pods.create({ name: 'P', templateId: t.id } as never);
+    await k.templates.update(t.id, { name: 'T', spec: spec({ env: [], image: 'example/tool:2' }) });
+    expect((await k.pods.resolve(pod.id)).image).toBe('example/tool:1');
+    await k.pods.updateFromTemplate(pod.id);
+    expect((await k.pods.resolve(pod.id)).image).toBe('example/tool:2');
+  });
+
+  test('refuses host folders outside the allowed roots when saving', async () => {
+    const bad = spec({ volumes: [{ host: '../../etc', container: '/x', readOnly: false }] });
+    await expect(k.templates.create({ name: 'X', spec: bad })).rejects.toMatchObject({ code: 'path_not_allowed' });
+  });
+
+  test('a running pod can be neither changed nor deleted', async () => {
+    const id = await k.pod('run', 1000);
+    await k.ready(id);
+    await expect(k.pods.remove(id)).rejects.toMatchObject({ code: 'pod_running' });
+    await expect(k.pods.updateFromTemplate(id)).rejects.toMatchObject({ code: 'pod_running' });
+    await k.coordinator.stopPod(id, 'test');
+    await k.pods.remove(id);
+  });
+
+  test('app addresses are found by secret, stored unreadable and replaceable', async () => {
+    const podId = await k.pod('a', 1000);
+    const app = await k.apps.create({
+      name: 'Storyteller',
+      slug: 'storyteller',
+      podIds: [podId],
+      defaultPodId: podId,
+    } as never);
+    const secret = await k.apps.endpointSecret(app.id);
+    expect(secret.length).toBeGreaterThanOrEqual(32);
+    expect((await k.apps.findByEndpoint(secret))?.id).toBe(app.id);
+    expect(app.activePodId).toBe(podId);
+    expect(JSON.stringify(await k.db.select().from(apps))).not.toContain(secret);
+    await k.apps.rotateEndpoint(app.id);
+    expect(await k.apps.findByEndpoint(secret)).toBeNull();
+  });
+
+  test('a default pod must be on the list, and slugs are unique', async () => {
+    const podId = await k.pod('b', 1000);
+    await expect(
+      k.apps.create({ name: 'X', slug: 'x', podIds: [], defaultPodId: podId } as never),
+    ).rejects.toMatchObject({ code: 'pod_not_allowed' });
+    await k.apps.create({ name: 'Studio', slug: 'studio', podIds: [] } as never);
+    await expect(k.apps.create({ name: 'Studio', slug: 'studio', podIds: [] } as never)).rejects.toMatchObject({
+      code: 'conflict',
+    });
+  });
+
+  test('the database never holds a readable API key', async () => {
+    expect(await k.db.select().from(apiKeys)).toEqual([]);
+  });
+});
