@@ -23,6 +23,7 @@ export type ResolvedPod = {
 export type RunningContainer = { podId: string; containerId: string; address: string; running: boolean };
 
 export interface Runtime {
+  hasImage(image: string): Promise<boolean>;
   /** Resolves at once when the image is already there. */
   pull(image: string, onProgress: (percent: number) => void): Promise<void>;
   start(pod: ResolvedPod): Promise<{ containerId: string; address: string }>;

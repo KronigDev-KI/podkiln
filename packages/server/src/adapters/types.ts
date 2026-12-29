@@ -6,7 +6,7 @@ export interface Adapter {
   /** Throws when the pod does not answer; callers then treat it as busy. */
   busy(base: string): Promise<boolean>;
   /** Passive requests ask for status. They never start a pod and never count as use. */
-  isPassive(method: string, path: string): boolean;
+  isPassive(method: string, path: string, pod: ResolvedPod): boolean;
   /** Lets clients that probe the connection first see a sleeping pod as reachable. */
   answerAsleep?(path: string, pod: ResolvedPod): { status: number; body: unknown } | null;
 }

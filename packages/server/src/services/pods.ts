@@ -10,7 +10,7 @@ import {
   type TemplateSpec,
   type Vars,
 } from '@podkiln/shared';
-import { asc, eq, isNotNull } from 'drizzle-orm';
+import { asc, eq, isNotNull, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { models, podModels, pods } from '../db/schema.ts';
 import { needMB } from '../planner/memory.ts';
@@ -75,6 +75,8 @@ export class PodService {
     const stored: Stored = { template, env: sealEnv(spec.env, [], this.#key) };
     const { env: _env, models: _models, ...columns } = spec;
     const id = await this.#db.transaction(async (tx) => {
+      // One at a time, or two pods could pick the same port.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext('podkiln.ports'))`);
       const port = template.ports[0]?.web ? await this.#freePort(tx as unknown as Db) : null;
       const [row] = await tx
         .insert(pods)

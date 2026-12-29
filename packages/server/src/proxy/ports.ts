@@ -6,7 +6,7 @@ import { sessionToken } from '../auth/guard.ts';
 import type { KeyService } from '../auth/keys.ts';
 import type { LivePod } from '../coordinator/coordinator.ts';
 import type { Kiln } from '../kiln.ts';
-import { clientGone, forward, refuse, sendError, tunnel } from './forward.ts';
+import { clientGone, forward, isWebSocket, refuse, sendError, tunnel, watchClient } from './forward.ts';
 
 /**
  * Web pages like ComfyUI expect to live at "/", so each pod with one gets its
@@ -48,7 +48,7 @@ export class PortManager {
 
   async #listen(podId: string, port: number): Promise<void> {
     const sockets = new Set<Duplex>();
-    const server = createServer((req, res) => {
+    const server = createServer({ shouldUpgradeCallback: isWebSocket }, (req, res) => {
       const gone = clientGone(res);
       this.#enter(podId, req)
         .then(async (live) => {
@@ -59,11 +59,12 @@ export class PortManager {
     });
     server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
       sockets.add(socket);
-      socket.on('error', () => socket.destroy()).on('close', () => sockets.delete(socket));
+      socket.on('close', () => sockets.delete(socket));
+      const watched = watchClient(socket, head);
       this.#enter(podId, req)
         .then(async (live) => {
           const end = this.#track(live, req);
-          await tunnel(req, socket, head, live.address + (req.url ?? '/')).finally(end);
+          await tunnel(req, socket, watched, live.address + (req.url ?? '/')).finally(end);
         })
         .catch((e) => refuse(socket, e));
     });
@@ -90,7 +91,7 @@ export class PortManager {
 
   #track(live: LivePod, req: IncomingMessage): () => void {
     const path = (req.url ?? '/').split('?')[0] ?? '/';
-    const passive = this.#kiln.adapterFor(live).isPassive(req.method ?? 'GET', path);
+    const passive = this.#kiln.adapterFor(live).isPassive(req.method ?? 'GET', path, live);
     return passive ? () => {} : this.#kiln.activity.begin(live.id);
   }
 

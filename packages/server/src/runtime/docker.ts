@@ -50,13 +50,18 @@ export class DockerRuntime implements Runtime {
     await this.#listen();
   }
 
-  async pull(image: string, onProgress: (percent: number) => void): Promise<void> {
+  async hasImage(image: string): Promise<boolean> {
     try {
       await this.#docker.getImage(image).inspect();
-      return;
+      return true;
     } catch (e) {
-      if (!hasStatus(e, 404)) throw e;
+      if (hasStatus(e, 404)) return false;
+      throw e;
     }
+  }
+
+  async pull(image: string, onProgress: (percent: number) => void): Promise<void> {
+    if (await this.hasImage(image)) return;
     try {
       const stream = await this.#docker.pull(image);
       const layers = new Map<string, { current: number; total: number }>();
@@ -104,7 +109,7 @@ export class DockerRuntime implements Runtime {
 
   async start(pod: ResolvedPod): Promise<{ containerId: string; address: string }> {
     await this.stop(pod.id, 0);
-    await Promise.all(pod.volumes.map((v) => mkdir(v.host, { recursive: true })));
+    await Promise.all(pod.volumes.map((v) => makeFolder(v.host)));
     const container = await this.#docker.createContainer({
       name: hostname(pod.id),
       Hostname: hostname(pod.id),
@@ -249,4 +254,17 @@ async function* lines(chunks: Iterable<Buffer> | AsyncIterable<Buffer>): AsyncGe
     }
   }
   yield* Object.values(partial).filter(Boolean);
+}
+
+async function makeFolder(path: string): Promise<void> {
+  try {
+    await mkdir(path, { recursive: true });
+  } catch (e) {
+    const { code } = e as NodeJS.ErrnoException;
+    throw new PodkilnError(
+      'folder_not_available',
+      `Podkiln cannot open or create "${path}" (${code}); is the folder mounted into Podkiln and owned by user 1000?`,
+      { path },
+    );
+  }
 }

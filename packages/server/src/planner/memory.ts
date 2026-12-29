@@ -16,9 +16,13 @@ export function freeForPodsMB(host: HostMemory, reserveMB: number, reservedMB: n
   return Math.max(0, free - reserveMB - reservedMB);
 }
 
+/** What the machine uses for itself while no pod runs. */
+export type Baseline = { gpuMB: number; systemMB: number };
+
 /** The most a single pod could ever get on this machine. */
-export function capacityMB(host: HostMemory, reserveMB: number): number {
-  const total = host.unified ? Math.min(host.gpuTotalMB, host.memTotalMB) : host.gpuTotalMB;
+export function capacityMB(host: HostMemory, reserveMB: number, own: Baseline = { gpuMB: 0, systemMB: 0 }): number {
+  const gpu = host.gpuTotalMB - own.gpuMB;
+  const total = host.unified ? Math.min(gpu, host.memTotalMB - own.systemMB) : gpu;
   return Math.max(0, total - reserveMB);
 }
 

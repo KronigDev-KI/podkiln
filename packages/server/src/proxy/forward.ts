@@ -1,4 +1,5 @@
 import { request as httpRequest, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from 'node:http';
+import { Socket } from 'node:net';
 import type { Duplex } from 'node:stream';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -38,6 +39,15 @@ function cleanHeaders(headers: IncomingHttpHeaders): IncomingHttpHeaders {
 const without = (headers: IncomingHttpHeaders, names: string[]) =>
   Object.fromEntries(Object.entries(headers).filter(([k, v]) => v !== undefined && !names.includes(k)));
 
+/** A pod shares our host name, so it could otherwise overwrite the session cookie. */
+function cleanAnswer(headers: IncomingHttpHeaders): Record<string, string | string[] | undefined> {
+  const out = without(headers, HOP_BY_HOP);
+  const cookies = [out['set-cookie'] ?? []].flat().filter((c) => !c.trimStart().startsWith(`${SESSION_COOKIE}=`));
+  if (cookies.length) out['set-cookie'] = cookies;
+  else delete out['set-cookie'];
+  return out;
+}
+
 function limited(): Transform {
   let size = 0;
   return new Transform({
@@ -63,6 +73,7 @@ export async function forward(
   res: ServerResponse,
   target: string,
   gone: AbortSignal,
+  extraHeaders: Record<string, string> = {},
 ): Promise<void> {
   if (Number(req.headers['content-length'] ?? 0) > MAX_BODY)
     throw new PodkilnError('too_large', 'The request is larger than 256 MB');
@@ -81,23 +92,59 @@ export async function forward(
     if (e instanceof PodkilnError) throw e;
     throw new PodkilnError(gone.aborted ? 'cancelled' : 'pod_failed', 'The pod did not answer');
   }
-  res.writeHead(answer.statusCode, without(answer.headers, HOP_BY_HOP));
+  res.writeHead(answer.statusCode, { ...cleanAnswer(answer.headers), ...extraHeaders });
   res.flushHeaders();
   // Once the answer has begun, a failure can only be shown by breaking off.
   await pipeline(answer.body, res).catch(() => res.destroy());
 }
 
-/** Connects a WebSocket (or any other upgrade) straight through. Resolves when it ends. */
-export function tunnel(req: IncomingMessage, client: Duplex, head: Buffer, target: string): Promise<void> {
+/** For `shouldUpgradeCallback`: other upgrades, like h2c, are answered as plain requests. */
+export const isWebSocket = (req: IncomingMessage) => /^websocket$/i.test(req.headers.upgrade ?? '');
+
+export type Watched = { gone: AbortSignal; early(): Buffer };
+
+/** Notices when the client leaves. That only shows while reading, so early data is kept. */
+export function watchClient(socket: Duplex, head: Buffer): Watched {
+  const abort = new AbortController();
+  const chunks = [head];
+  let size = 0;
+  const onData = (chunk: Buffer) => {
+    size += chunk.length;
+    if (size > 1_000_000) socket.destroy();
+    else chunks.push(chunk);
+  };
+  const leave = () => abort.abort();
+  socket.on('error', () => socket.destroy());
+  socket.on('end', leave).on('close', leave).on('data', onData);
+  // Finds out about clients that vanish without a word, like a laptop going to sleep.
+  if (socket instanceof Socket) socket.setKeepAlive(true, 30_000);
+  return {
+    gone: abort.signal,
+    early() {
+      socket.off('data', onData);
+      socket.pause();
+      return Buffer.concat(chunks);
+    },
+  };
+}
+
+/** Connects a WebSocket straight through. Resolves when it ends. */
+export function tunnel(req: IncomingMessage, client: Duplex, watched: Watched, target: string): Promise<void> {
+  const { gone } = watched;
   return new Promise((resolve) => {
-    const finish = () => {
+    if (gone.aborted) {
+      client.destroy();
+      return resolve();
+    }
+    const out = httpRequest(target, { method: req.method, headers: cleanHeaders(req.headers) });
+    const leave = () => {
+      out.destroy();
       client.destroy();
       resolve();
     };
-    client.on('error', finish);
-    const out = httpRequest(target, { method: req.method, headers: cleanHeaders(req.headers) });
+    gone.addEventListener('abort', leave, { once: true });
     out.on('error', () => {
-      refuse(client, new PodkilnError('pod_failed', 'The pod did not answer'));
+      if (!gone.aborted) refuse(client, new PodkilnError('pod_failed', 'The pod did not answer'));
       resolve();
     });
     out.on('response', (answer) => {
@@ -108,31 +155,36 @@ export function tunnel(req: IncomingMessage, client: Duplex, head: Buffer, targe
       resolve();
     });
     out.on('upgrade', (answer, upstream, upstreamHead) => {
+      gone.removeEventListener('abort', leave);
       const lines = [`HTTP/1.1 101 ${answer.statusMessage}`];
       for (let i = 0; i < answer.rawHeaders.length; i += 2)
         lines.push(`${answer.rawHeaders[i]}: ${answer.rawHeaders[i + 1]}`);
       client.write(`${lines.join('\r\n')}\r\n\r\n`);
       if (upstreamHead.length) client.write(upstreamHead);
-      if (head.length) upstream.write(head);
+      const early = watched.early();
+      if (early.length) upstream.write(early);
       const end = () => {
         upstream.destroy();
-        finish();
+        client.destroy();
+        resolve();
       };
       upstream.on('error', end).on('close', end);
       client.on('close', end);
       upstream.pipe(client).pipe(upstream);
+      if (gone.aborted || client.destroyed) end();
     });
     out.end();
   });
 }
 
-export function sendError(res: ServerResponse, error: unknown): void {
+export function sendError(res: ServerResponse, error: unknown, extraHeaders: Record<string, string> = {}): void {
   const e =
     error instanceof PodkilnError ? error : new PodkilnError('internal', 'Something went wrong; the log has details');
   if (e.code === 'internal') console.error('proxy error:', error);
   if (res.headersSent) return void res.destroy();
   const body = JSON.stringify(e.toJSON());
   res.writeHead(e.status, {
+    ...extraHeaders,
     'content-type': 'application/json',
     connection: 'close',
     ...(e.status === 503 && { 'retry-after': '15' }),

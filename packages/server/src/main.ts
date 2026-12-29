@@ -33,6 +33,9 @@ kiln.start();
 const code = await auth.setupCode();
 if (code) console.log(`\n  Welcome to Podkiln. Setup code: ${code}\n`);
 
+// Pods and open streams should outlive a mistake in some corner.
+process.on('unhandledRejection', (e) => console.error('unhandled error:', e));
+
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, async () => {
     await app.close();

@@ -1,5 +1,5 @@
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { type AddressInfo, connect } from 'node:net';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { WebSocket, WebSocketServer } from 'ws';
 import { type TestServer, testServer } from './helpers/server.ts';
@@ -226,6 +226,14 @@ describe('activity', () => {
 });
 
 describe('pod ports', () => {
+  test('pods created at the same time get different ports', async () => {
+    const { templateId } = await s.k.pods.get(await s.k.pod('a', 1000));
+    const all = await Promise.all(
+      Array.from({ length: 6 }, (_, i) => s.admin('POST', '/pods', { name: `p${i}`, templateId })),
+    );
+    expect(all.map((r) => r.status)).toEqual(Array(6).fill(201));
+  });
+
   test('need a session or a fitting key', async () => {
     const { id, seen } = await echoPod();
     await s.ports.sync();
@@ -276,5 +284,77 @@ describe('pod ports', () => {
     expect([res.status, (await json(res)).error.code]).toEqual([503, 'pod_asleep']);
     expect((await s.admin('DELETE', `/pods/${id}`)).status).toBe(204);
     await expect(fetch(`http://127.0.0.1:${port}/`)).rejects.toThrow();
+  });
+});
+
+describe('safety', () => {
+  test('pages behind the secret address cannot act as the dashboard', async () => {
+    const { id } = await echoPod();
+    const res = await fetch(`${(await address([id])).url}/`);
+    expect(res.headers.get('content-security-policy')).toBe('sandbox allow-scripts allow-forms allow-downloads');
+  });
+
+  test('a pod cannot replace the session cookie', async () => {
+    const { id, server } = await echoPod();
+    server.removeAllListeners('request');
+    server.on('request', (_req, res) => res.writeHead(200, { 'set-cookie': ['podkiln_session=evil', 'ok=1'] }).end());
+    const res = await fetch(`${(await address([id])).url}/`);
+    expect(res.headers.getSetCookie()).toEqual(['ok=1']);
+  });
+
+  test('a preflight is answered without starting the pod, so browser apps can wake it', async () => {
+    const id = await s.k.pod('a', 1000);
+    const { url } = await address([id]);
+    const res = await fetch(`${url}/api/v1/generate`, {
+      method: 'OPTIONS',
+      headers: { origin: 'http://app.example', 'access-control-request-headers': 'content-type' },
+    });
+    expect([
+      res.status,
+      res.headers.get('access-control-allow-origin'),
+      res.headers.get('access-control-allow-headers'),
+    ]).toEqual([204, '*', 'content-type']);
+    expect((await s.k.pods.get(id)).state).toBe('stopped');
+  });
+
+  test('a WebSocket client that leaves before the pod answers frees the pod', async () => {
+    const { id, server } = await echoPod();
+    const asked = Promise.withResolvers<void>();
+    server.on('upgrade', (_req, socket) => {
+      socket.on('error', () => {});
+      asked.resolve();
+    });
+    const { url } = await address([id]);
+    const { port, pathname } = new URL(url);
+    const client = connect(Number(port), '127.0.0.1');
+    client.write(`GET ${pathname}/work HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`);
+    await asked.promise;
+    expect(s.k.activity.inFlight(id)).toBe(1);
+    client.end();
+    await expect.poll(() => s.k.activity.inFlight(id)).toBe(0);
+  });
+
+  test('a WebSocket client that leaves while the pod loads does not keep the request open', async () => {
+    await s.close();
+    await boot({ loadMs: 60_000 });
+    const [a, b] = [await s.k.pod('a', 70_000), await s.k.pod('b', 70_000)];
+    await s.k.coordinator.request({ podId: a, origin: 'manual', policy: 'rule' });
+    const { url } = await address([b]);
+    const { port, pathname } = new URL(url);
+    const client = connect(Number(port), '127.0.0.1');
+    client.write(`GET ${pathname}/work HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`);
+    await expect.poll(() => s.k.coordinator.listOpen().some((r) => r.podId === b)).toBe(true);
+    client.end();
+    await expect.poll(() => s.k.coordinator.listOpen().some((r) => r.podId === b)).toBe(false);
+  });
+
+  test('a request that offers HTTP/2 is answered normally, with its body', async () => {
+    const { id, seen } = await echoPod();
+    const { port, pathname } = new URL((await address([id])).url);
+    const client = connect(Number(port), '127.0.0.1');
+    client.write(
+      `POST ${pathname}/x HTTP/1.1\r\nHost: x\r\nConnection: Upgrade, HTTP2-Settings, close\r\nUpgrade: h2c\r\nHTTP2-Settings: AAMAAABk\r\nContent-Length: 5\r\n\r\nhello`,
+    );
+    await expect.poll(() => seen.map((r) => r.body)).toEqual(['hello']);
   });
 });

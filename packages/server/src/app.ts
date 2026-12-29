@@ -9,6 +9,7 @@ import { createGuard } from './auth/guard.ts';
 import type { KeyService } from './auth/keys.ts';
 import type { Kiln } from './kiln.ts';
 import { redactUrl, registerEndpoint } from './proxy/endpoint.ts';
+import { isWebSocket } from './proxy/forward.ts';
 import type { PortManager } from './proxy/ports.ts';
 import { adminRoutes } from './routes/admin.ts';
 import { authRoutes } from './routes/auth.ts';
@@ -25,6 +26,7 @@ export type AppDeps = {
 export async function buildApp({ kiln, auth, keys, ports, logger = false }: AppDeps): Promise<FastifyInstance> {
   const app = Fastify({
     forceCloseConnections: true,
+    http: { shouldUpgradeCallback: isWebSocket },
     logger: logger && {
       ...logger,
       serializers: { req: (req: FastifyRequest) => ({ method: req.method, url: redactUrl(req.url), client: req.ip }) },

@@ -79,6 +79,25 @@ describe('pods', () => {
     expect((await s.k.pods.get(a)).state).toBe('stopped');
   });
 
+  test('deleting a pod with an open question withdraws the question', async () => {
+    const [a, b] = [await s.k.pod('a', 60_000), await s.k.pod('b', 100_000)];
+    await s.k.ready(a);
+    const { body } = await s.admin('POST', `/pods/${b}/start`);
+    expect((await s.admin('DELETE', `/pods/${b}`)).status).toBe(204);
+    expect((await s.admin('GET', '/requests')).body).toEqual([]);
+    const late = await s.admin('POST', `/requests/${body.error.details.requestId}/confirm`);
+    expect(late.status).toBe(404);
+  });
+
+  test('confirming a cancelled request says that it is over', async () => {
+    const [a, b] = [await s.k.pod('a', 60_000), await s.k.pod('b', 100_000)];
+    await s.k.ready(a);
+    const { requestId } = (await s.admin('POST', `/pods/${b}/start`)).body.error.details;
+    await s.admin('POST', `/requests/${requestId}/cancel`);
+    const res = await s.admin('POST', `/requests/${requestId}/confirm`);
+    expect([res.status, res.body.error.code]).toEqual([409, 'conflict']);
+  });
+
   test('a machine that cannot be read is reported, and nothing starts later by surprise', async () => {
     const id = await s.k.pod('a', 1000);
     const read = s.k.probe.read;

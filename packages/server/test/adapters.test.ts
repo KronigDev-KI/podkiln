@@ -42,13 +42,13 @@ describe('KoboldCpp', () => {
   test.each(['/api/v1/model', '/api/v1/info/version', '/api/extra/version', '/api/extra/perf'])(
     '%s is passive',
     (path) => {
-      expect(a.isPassive('GET', path)).toBe(true);
+      expect(a.isPassive('GET', path, pod())).toBe(true);
     },
   );
   test('aborting is passive, generating is not', () => {
-    expect(a.isPassive('POST', '/api/extra/abort')).toBe(true);
+    expect(a.isPassive('POST', '/api/extra/abort', pod())).toBe(true);
     for (const p of ['/api/v1/generate', '/api/extra/generate/stream', '/sdapi/v1/txt2img', '/v1/chat/completions']) {
-      expect(a.isPassive('POST', p)).toBe(false);
+      expect(a.isPassive('POST', p, pod())).toBe(false);
     }
   });
   test('answers for a sleeping pod with the configured model', () => {
@@ -75,9 +75,9 @@ describe('ComfyUI', () => {
   });
   test('polling is passive; opening the page or queueing work is not', () => {
     for (const p of ['/queue', '/api/queue', '/system_stats', '/history/abc', '/ws'])
-      expect(a.isPassive('GET', p)).toBe(true);
-    expect(a.isPassive('GET', '/')).toBe(false);
-    expect(a.isPassive('POST', '/prompt')).toBe(false);
+      expect(a.isPassive('GET', p, pod())).toBe(true);
+    expect(a.isPassive('GET', '/', pod())).toBe(false);
+    expect(a.isPassive('POST', '/prompt', pod())).toBe(false);
   });
 });
 
@@ -112,4 +112,21 @@ test('pods on ports that browsers refuse are reachable too', async () => {
     server.close();
     server.closeAllConnections();
   }
+});
+
+test('KoboldCpp with only an image model is ready too', async () => {
+  const caps = { result: 'KoboldCpp', version: '1', txt2img: true, tts: false };
+  const base = await serve({ '/api/v1/model': { result: 'inactive' }, '/api/extra/version': caps });
+  expect(await adapters.koboldcpp.ready(base, pod())).toBe(true);
+});
+
+test('looking for models or health is not use', () => {
+  const { koboldcpp, generic } = adapters;
+  expect(koboldcpp.isPassive('GET', '/v1/models', pod())).toBe(true);
+  expect(koboldcpp.answerAsleep?.('/v1/models', pod({ name: 'tiny' }))?.body).toMatchObject({
+    object: 'list',
+    data: [{ id: 'koboldcpp/tiny', object: 'model' }],
+  });
+  expect(generic.isPassive('GET', '/health', pod({ healthPath: '/health' }))).toBe(true);
+  expect(generic.isPassive('GET', '/work', pod({ healthPath: '/health' }))).toBe(false);
 });

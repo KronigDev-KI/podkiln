@@ -26,7 +26,7 @@ export const builtins: Builtin[] = [
     name: 'KoboldCpp (Vulkan)',
     tested: false,
     spec: TemplateSpec.parse({
-      image: 'koboldai/koboldcpp:latest',
+      image: 'koboldai/koboldcpp:latest@sha256:ab92177b93b1f83029e1dac0a6991cd9eb4453ebc621fd6e47518b14229a4eb9',
       icon: 'message',
       description:
         'Text and images over the KoboldCpp API. Pick models, or put a download address into KCPP_MODEL and set the memory by hand.',
@@ -66,7 +66,8 @@ export const builtins: Builtin[] = [
     name: 'ComfyUI (ROCm)',
     tested: false,
     spec: TemplateSpec.parse({
-      image: 'example/comfyui-rocm:latest',
+      image:
+        'example/comfyui-rocm:latest@sha256:384aa1fecef6a841832e0d5552949977330308d8c25e212a94f5e8dfcc061cae',
       icon: 'image',
       description: 'ComfyUI with PyTorch for AMD APU. Own nodes and their Python packages are kept.',
       gpu: 'amd-rocm',

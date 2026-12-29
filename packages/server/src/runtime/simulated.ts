@@ -37,6 +37,10 @@ export class SimulatedRuntime implements Runtime, SimulatedMachine {
     this.totalMB = options.totalMB;
   }
 
+  async hasImage(): Promise<boolean> {
+    return true;
+  }
+
   async pull(): Promise<void> {}
 
   async start(pod: ResolvedPod): Promise<{ containerId: string; address: string }> {

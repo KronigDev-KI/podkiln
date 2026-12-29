@@ -6,7 +6,7 @@ import type { KeyService } from '../auth/keys.ts';
 import type { StartRequest } from '../coordinator/coordinator.ts';
 import type { Kiln } from '../kiln.ts';
 import type { PortManager } from '../proxy/ports.ts';
-import { openStream } from './sse.ts';
+import { onAbort, openStream } from './sse.ts';
 
 const Id = z.strictObject({ id: z.uuid() });
 type Id = z.infer<typeof Id>;
@@ -60,6 +60,9 @@ export function adminRoutes(kiln: Kiln, keys: KeyService, guard: Guard, ports: P
           }),
         ),
       });
+    }
+    if (r.state === 'cancelled' || r.state === 'expired') {
+      throw new PodkilnError('conflict', 'This request is already over', { state: r.state });
     }
     return reply.code(202).send(r);
   }
@@ -150,6 +153,7 @@ export function adminRoutes(kiln: Kiln, keys: KeyService, guard: Guard, ports: P
         '/pods/:id',
         { schema: { tags, summary: 'Delete a stopped pod', params: Id } },
         async (req, reply) => {
+          await coordinator.withdraw(req.params.id);
           const { state } = await pods.row(req.params.id);
           if (state === 'error') await coordinator.stopPod(req.params.id, 'user');
           await pods.remove(req.params.id);
@@ -325,7 +329,7 @@ export function adminRoutes(kiln: Kiln, keys: KeyService, guard: Guard, ports: P
         { schema: { tags, summary: 'Everything that happens (event stream)' } },
         async (_req, reply) => {
           const stream = openStream(reply);
-          stream.closed.addEventListener('abort', kiln.events.subscribe(stream.send));
+          onAbort(stream.closed, kiln.events.subscribe(stream.send));
         },
       );
     }

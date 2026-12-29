@@ -112,3 +112,14 @@ describe('access', () => {
     expect(JSON.stringify(await s.k.db.select().from(apiKeys))).not.toContain(adminKey.key);
   });
 });
+
+test('attempts sent at the same time are limited too', async () => {
+  await s.login();
+  const codes = await Promise.all(
+    Array.from({ length: 20 }, (_, i) =>
+      s.app.inject({ method: 'POST', url: '/api/auth/login', payload: { password: `wrong ${i}` } }),
+    ),
+  );
+  expect(codes.filter((r) => r.statusCode === 401)).toHaveLength(5);
+  expect(codes.filter((r) => r.statusCode === 429)).toHaveLength(15);
+});

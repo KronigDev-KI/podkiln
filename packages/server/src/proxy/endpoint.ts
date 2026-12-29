@@ -5,12 +5,20 @@ import type { FastifyInstance } from 'fastify';
 import type { LivePod } from '../coordinator/coordinator.ts';
 import type { Kiln } from '../kiln.ts';
 import type { AppView } from '../services/apps.ts';
-import { clientGone, forward, refuse, sendError, tunnel } from './forward.ts';
+import { clientGone, forward, refuse, sendError, tunnel, watchClient } from './forward.ts';
 
 const PREFIX = /^\/e\/([^/?]+)(.*)$/;
 
 /** For logs: the secret in an app address is as good as a password. */
 export const redactUrl = (url: string) => url.replace(PREFIX, '/e/***$2');
+
+/**
+ * This address shares its origin with the dashboard. Without the sandbox, a
+ * page from a pod opened here could act with the rights of its visitor.
+ */
+const SANDBOX = { 'content-security-policy': 'sandbox allow-scripts allow-forms allow-downloads' };
+/** KoboldCpp and others allow calls from any website; our own answers must too, or apps in a browser break. */
+const ANY_ORIGIN = { 'access-control-allow-origin': '*' };
 
 const pathOf = (rest: string) => rest.split('?')[0] || '/';
 
@@ -51,38 +59,47 @@ export function registerEndpoint(app: FastifyInstance, kiln: Kiln): void {
     const gone = clientGone(res);
     const { app: a, podId, rest } = await open(req.url ?? '');
     let live = coordinator.livePod(podId);
+    if (req.method === 'OPTIONS' && !live) {
+      // The real request follows and wakes the pod.
+      res.writeHead(204, {
+        ...ANY_ORIGIN,
+        'access-control-allow-methods': '*',
+        'access-control-allow-headers': req.headers['access-control-request-headers'] ?? '*',
+      });
+      return void res.end();
+    }
     const pod = live ?? (await pods.resolve(podId));
     const adapter = adapterFor(pod);
-    const passive = adapter.isPassive(req.method ?? 'GET', pathOf(rest));
+    const passive = req.method === 'OPTIONS' || adapter.isPassive(req.method ?? 'GET', pathOf(rest), pod);
 
     if (!live && passive) {
       const answer = adapter.answerAsleep?.(pathOf(rest), pod);
       if (!answer) throw new PodkilnError('pod_asleep', 'The pod is not running');
       req.resume();
-      res.writeHead(answer.status, { 'content-type': 'application/json' }).end(JSON.stringify(answer.body));
+      res
+        .writeHead(answer.status, { 'content-type': 'application/json', ...ANY_ORIGIN })
+        .end(JSON.stringify(answer.body));
       return;
     }
     live ??= await wake(a, podId, gone);
     const end = passive ? null : activity.begin(podId);
     try {
-      await forward(req, res, live.address + rest, gone);
+      await forward(req, res, live.address + rest, gone, SANDBOX);
     } finally {
       end?.();
     }
   }
 
   async function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
+    const watched = watchClient(socket, head);
     const { app: a, podId, rest } = await open(req.url ?? '');
     let live = coordinator.livePod(podId);
-    const passive = adapterFor(live ?? (await pods.resolve(podId))).isPassive('GET', pathOf(rest));
+    const pod = live ?? (await pods.resolve(podId));
+    const passive = adapterFor(pod).isPassive('GET', pathOf(rest), pod);
     if (!live && passive) throw new PodkilnError('pod_asleep', 'The pod is not running');
-    const gone = new AbortController();
-    const onClose = () => gone.abort();
-    socket.once('close', onClose);
-    live ??= await wake(a, podId, gone.signal);
-    socket.off('close', onClose);
+    live ??= await wake(a, podId, watched.gone);
     const end = passive ? null : activity.begin(podId);
-    await tunnel(req, socket, head, live.address + rest).finally(() => end?.());
+    await tunnel(req, socket, watched, live.address + rest).finally(() => end?.());
   }
 
   app.register(async (scope) => {
@@ -91,12 +108,17 @@ export function registerEndpoint(app: FastifyInstance, kiln: Kiln): void {
     scope.addContentTypeParser('*', (_req, _payload, done) => done(null));
     scope.all('/e/*', { schema: { hide: true } }, async (req, reply) => {
       reply.hijack();
-      await handle(req.raw, reply.raw).catch((e) => sendError(reply.raw, e));
+      await handle(req.raw, reply.raw).catch((e) => sendError(reply.raw, e, ANY_ORIGIN));
     });
   });
 
+  const sockets = new Set<Duplex>();
+  app.addHook('preClose', async () => {
+    for (const s of sockets) s.destroy();
+  });
   app.server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
-    socket.on('error', () => socket.destroy());
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
     upgrade(req, socket, head).catch((e) => refuse(socket, e));
   });
 }

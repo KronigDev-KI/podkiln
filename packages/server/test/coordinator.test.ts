@@ -28,10 +28,13 @@ describe('starting', () => {
 
   test('two requests at once never get the same memory', async () => {
     const [a, b] = [await k.pod('a', 70_000), await k.pod('b', 70_000)];
-    const [ra, rb] = await Promise.all([api(a), api(b)]);
-    await wait(ra.id);
-    expect((await k.coordinator.get(rb.id)).state).toBe('waiting');
-    expect(await state(b)).toBe('queued');
+    const both = await Promise.all([api(a), api(b)]);
+    // Either may come first.
+    expect(both.map((r) => r.state).sort()).toEqual(['starting', 'waiting']);
+    const [first, second] = both[0].state === 'starting' ? both : [both[1], both[0]];
+    await wait(first.id);
+    expect((await k.coordinator.get(second.id)).state).toBe('waiting');
+    expect(await state(second.podId)).toBe('queued');
   });
 
   test('a loaded pod that uses little so far keeps its promised memory', async () => {

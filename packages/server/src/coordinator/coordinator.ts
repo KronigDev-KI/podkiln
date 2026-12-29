@@ -8,7 +8,7 @@ import type { EventBus } from '../events.ts';
 import type { HostProbe } from '../host/types.ts';
 import { reporter } from '../log.ts';
 import { planStart, type Running } from '../planner/evict.ts';
-import { capacityMB, freeForPodsMB, type HostMemory } from '../planner/memory.ts';
+import { type Baseline, capacityMB, freeForPodsMB, type HostMemory } from '../planner/memory.ts';
 import type { ResolvedPod, Runtime } from '../runtime/types.ts';
 import type { AppService } from '../services/apps.ts';
 import type { AuditLog } from '../services/audit.ts';
@@ -33,7 +33,18 @@ export type StartRequest = {
   expiresAt: Date | null;
 };
 
-type OpenRequest = StartRequest & { actor: string; waiters: number; settled: PromiseWithResolvers<void> };
+type OpenRequest = StartRequest & {
+  actor: string;
+  waiters: number;
+  /** Callers that got this wake request and are about to wait for it. */
+  joining: number;
+  /** Pods the owner agreed to stop. */
+  agreed: string[] | null;
+  pulling: boolean;
+  /** Since when it waits although no pod is in the way. */
+  unblockedSince: number | null;
+  settled: PromiseWithResolvers<void>;
+};
 type Live = {
   state: 'starting' | 'ready' | 'stopping';
   pod: ResolvedPod;
@@ -64,6 +75,10 @@ export type CoordinatorDeps = {
   onAsk?: (request: StartRequest) => void;
 };
 
+/** How long a request may wait with nothing in its way before it is called hopeless. */
+const HOPELESS_MS = 15_000;
+const RUNTIME_TIMEOUT_MS = 15_000;
+
 const isOpen = (state: RequestState) => state === 'waiting' || state === 'needs_confirmation' || state === 'starting';
 const asPodkilnError = (e: unknown): PodkilnError =>
   e instanceof PodkilnError ? e : new PodkilnError('pod_failed', e instanceof Error ? e.message : String(e));
@@ -77,9 +92,14 @@ export class Coordinator {
   readonly #d: CoordinatorDeps;
   readonly #live = new Map<string, Live>();
   readonly #open = new Map<string, OpenRequest>();
+  /** Decided, but not in the database yet. */
+  readonly #settling = new Map<string, StartRequest>();
   #queue: Promise<unknown> = Promise.resolve();
-  /** GPU memory in use while no pod was running. */
-  #baselineMB: number | null = null;
+  /** Null until the machine was seen without pods. */
+  #baseline: Baseline | null = null;
+  /** Writes that failed. The memory of this class is the truth; the database catches up. */
+  readonly #unsaved = new Map<string, () => Promise<unknown>>();
+  readonly #reportSave = reporter('saving states');
   #timer: NodeJS.Timeout | null = null;
   #ticking: Promise<void> | null = null;
   #closed = false;
@@ -103,7 +123,16 @@ export class Coordinator {
         if (row.state !== 'stopped' && row.state !== 'error') await this.#setState(row.id, 'stopped');
         continue;
       }
-      const pod = await pods.resolve(row.id);
+      let pod: ResolvedPod;
+      try {
+        pod = await pods.resolve(row.id);
+      } catch (e) {
+        // One broken pod must not keep the others from running. It is stopped, or it would hold memory unseen.
+        console.error(`"${row.name}" cannot be taken over:`, asPodkilnError(e).message);
+        await runtime.stop(row.id, 15).catch(() => {});
+        await this.#setState(row.id, 'error', { error: asPodkilnError(e).code });
+        continue;
+      }
       const live = this.#addLive(pod, row.need.mb);
       live.address = found.address;
       await this.#setState(row.id, 'starting', { address: found.address, containerId: found.containerId });
@@ -129,6 +158,7 @@ export class Coordinator {
     if (this.#timer) clearInterval(this.#timer);
     await this.#ticking?.catch(() => {});
     await this.#queue.catch(() => {});
+    await this.#saveAgain();
     const gone = new PodkilnError('cancelled', 'Podkiln is shutting down');
     const starting = [...this.#live.values()].map((l) => {
       l.abort.abort(gone);
@@ -142,14 +172,18 @@ export class Coordinator {
   async request(input: StartInput): Promise<StartRequest> {
     const row = await this.#d.pods.row(input.podId);
     const app = input.appId ? await this.#d.apps.get(input.appId) : null;
-    if (app) await this.#d.apps.select(app.id, row.id);
+    // A wake asks for the pod that is selected already; selecting it again could undo a switch.
+    if (app && input.origin !== 'wake') await this.#d.apps.select(app.id, row.id);
     const { apiExpirySec } = await this.#d.settings.get();
     return this.#decide(async () => {
       if (input.origin === 'wake') {
         const same = [...this.#open.values()].find(
           (r) => r.origin === 'wake' && r.podId === row.id && r.appId === (app?.id ?? null),
         );
-        if (same) return view(same);
+        if (same) {
+          same.joining++;
+          return view(same);
+        }
       }
       const expiresAt = input.origin === 'wake' ? null : new Date(this.#d.now() + apiExpirySec * 1000);
       const [saved] = await this.#d.db
@@ -178,11 +212,15 @@ export class Coordinator {
         expiresAt,
         actor: app ? `app:${app.slug}` : 'user',
         waiters: 0,
+        joining: input.origin === 'wake' ? 1 : 0,
+        agreed: null,
+        pulling: false,
+        unblockedSince: null,
         settled,
       };
       this.#open.set(r.id, r);
       try {
-        await this.#evaluate(r, null);
+        await this.#evaluate(r);
       } catch (e) {
         // Told to the caller now, so it must not start by itself later.
         await this.#settle(r, 'failed', asPodkilnError(e).code);
@@ -195,6 +233,8 @@ export class Coordinator {
   async get(requestId: string): Promise<StartRequest> {
     const open = this.#open.get(requestId);
     if (open) return view(open);
+    const settling = this.#settling.get(requestId);
+    if (settling) return settling;
     const [row] = await this.#d.db.select().from(requests).where(eq(requests.id, requestId));
     if (!row) throw new PodkilnError('request_not_found', 'No such request', { id: requestId });
     const { createdAt: _c, updatedAt: _u, error, ...rest } = row;
@@ -209,7 +249,10 @@ export class Coordinator {
   async confirm(requestId: string): Promise<StartRequest> {
     return this.#decide(async () => {
       const r = this.#open.get(requestId);
-      if (r?.state === 'needs_confirmation') await this.#evaluate(r, r.proposal);
+      if (r?.state === 'needs_confirmation') {
+        r.agreed = r.proposal;
+        await this.#evaluate(r);
+      }
       return r ? view(r) : this.get(requestId);
     });
   }
@@ -218,6 +261,14 @@ export class Coordinator {
     await this.#decide(async () => {
       const r = this.#open.get(requestId);
       if (r) await this.#settle(r, 'cancelled', 'cancelled');
+    });
+  }
+
+  /** Withdraws everything still undecided about a pod, so it can be deleted. */
+  async withdraw(podId: string): Promise<void> {
+    await this.#decide(async () => {
+      for (const r of [...this.#open.values()])
+        if (r.podId === podId && r.state !== 'starting') await this.#settle(r, 'cancelled', 'cancelled');
     });
   }
 
@@ -250,14 +301,15 @@ export class Coordinator {
     if (signal.aborted) onAbort();
     signal.addEventListener('abort', onAbort, { once: true });
     r.waiters++;
+    if (r.joining > 0) r.joining--;
     try {
       await Promise.race([r.settled.promise, aborted.promise]);
     } finally {
       signal.removeEventListener('abort', onAbort);
       r.waiters--;
-      if (r.waiters === 0 && r.origin === 'wake' && signal.aborted) {
+      if (r.waiters + r.joining === 0 && r.origin === 'wake' && signal.aborted) {
         void this.#decide(async () => {
-          if (r.waiters === 0 && r.state !== 'starting') await this.#settle(r, 'cancelled', 'cancelled');
+          if (r.waiters + r.joining === 0 && r.state !== 'starting') await this.#settle(r, 'cancelled', 'cancelled');
         }).catch(() => {});
       }
     }
@@ -285,8 +337,9 @@ export class Coordinator {
   async memory() {
     const { reserveMB } = await this.#d.settings.get();
     const { memory } = await this.#d.probe.read();
+    this.#noteBaseline(memory);
     return {
-      totalMB: capacityMB(memory, reserveMB),
+      totalMB: capacityMB(memory, reserveMB, this.#baseline ?? undefined),
       freeMB: this.#freeMB(memory, reserveMB),
       pods: [...this.#live].map(([podId, l]) => ({ podId, usedMB: l.claimMB })),
     };
@@ -302,8 +355,12 @@ export class Coordinator {
 
   async #tick(): Promise<void> {
     const { runtime, pods, activity, probe } = this.#d;
-    const present = new Set((await runtime.list()).filter((c) => c.running).map((c) => c.podId));
-    for (const [podId, l] of this.#live) if (l.state === 'ready' && !present.has(podId)) this.#onExit(podId, -1);
+    await this.#saveAgain();
+    // Taken before asking, so a container that starts meanwhile is not missed by the older list.
+    const expected = [...this.#live].filter(([, l]) => l.state !== 'stopping' && l.address);
+    const containers = await orAbort(runtime.list(), AbortSignal.timeout(RUNTIME_TIMEOUT_MS));
+    const present = new Set(containers.filter((c) => c.running).map((c) => c.podId));
+    for (const [podId, l] of expected) if (this.#live.get(podId) === l && !present.has(podId)) this.#onExit(podId, -1);
 
     const busy = await this.#busyPods();
     for (const podId of busy) {
@@ -314,12 +371,12 @@ export class Coordinator {
 
     const { memory } = await probe.read();
     const [only] = this.#live;
-    if (this.#live.size === 0) {
-      this.#baselineMB = Math.min(this.#baselineMB ?? memory.gpuUsedMB, memory.gpuUsedMB);
-    } else if (only && this.#live.size === 1 && only[1].state === 'ready') {
+    this.#noteBaseline(memory);
+    if (only && this.#live.size === 1 && only[1].state === 'ready') {
       // Alone on the GPU, so everything above the baseline belongs to this pod.
       const [podId, l] = only;
-      l.peakMB = Math.max(l.peakMB, memory.gpuUsedMB - (this.#baselineMB ?? 0));
+      l.peakMB = Math.max(l.peakMB, memory.gpuUsedMB - (this.#baseline?.gpuMB ?? 0));
+      l.claimMB = Math.max(l.claimMB, l.peakMB);
       const { measuredPeakMB } = await pods.row(podId);
       if (l.worked && l.peakMB > (measuredPeakMB ?? 0)) await pods.recordPeak(podId, l.peakMB);
     }
@@ -331,17 +388,30 @@ export class Coordinator {
         void this.#stop(podId, 'system', { idle: true }).catch(() => {});
     }
 
-    await this.#decide(async () => {
-      for (const r of [...this.#open.values()]) {
-        if (r.state === 'starting') continue;
-        if (r.expiresAt && r.expiresAt.getTime() <= this.#d.now()) await this.#settle(r, 'expired', 'cancelled');
-        else await this.#evaluate(r, null);
+    await this.#decide(() => this.#evaluateAll());
+  }
+
+  async #evaluateAll(): Promise<void> {
+    const undecided = [...this.#open.values()].filter((r) => r.state !== 'starting');
+    if (undecided.length === 0) return;
+    const busy = await this.#busyPods();
+    let problem: unknown = null;
+    for (const r of undecided) {
+      // One request that cannot be looked at must not hold up the others.
+      try {
+        const expired = r.expiresAt !== null && r.expiresAt.getTime() <= this.#d.now();
+        if (expired && !r.pulling) await this.#settle(r, 'expired', 'cancelled');
+        else await this.#evaluate(r, busy);
+      } catch (e) {
+        if (asPodkilnError(e).code === 'pod_not_found') await this.#settle(r, 'failed', 'pod_not_found');
+        else problem ??= e;
       }
-    });
+    }
+    if (problem) throw problem;
   }
 
   /** Decides what happens with one request now. Runs inside the decision queue. */
-  async #evaluate(r: OpenRequest, confirmed: string[] | null): Promise<void> {
+  async #evaluate(r: OpenRequest, knownBusy?: Set<string>): Promise<void> {
     const { pods, apps, settings, probe, activity } = this.#d;
     const current = this.#live.get(r.podId);
     if (current?.state === 'ready') return this.#settle(r, 'ready', null);
@@ -349,10 +419,20 @@ export class Coordinator {
     if (current) return; // still stopping; the next look decides
 
     const row = await pods.row(r.podId);
-    const need = (await pods.get(r.podId)).need.mb;
+    const { need: wanted } = await pods.get(r.podId);
     const { reserveMB, askExpirySec } = await settings.get();
     const { memory } = await probe.read();
-    const busy = await this.#busyPods();
+    this.#noteBaseline(memory);
+    const busy = knownBusy ?? (await this.#busyPods());
+    const freeNow = this.#freeMB(memory, reserveMB);
+    const capacity = capacityMB(memory, reserveMB, this.#baseline ?? undefined);
+    let need = wanted.mb;
+    if (wanted.source === 'measured') {
+      // It ran here before, so a peak that went into the reserve must not lock it out.
+      need = Math.min(need, capacity);
+      const allFree = freeNow + [...this.#live.values()].reduce((sum, l) => sum + l.claimMB, 0);
+      if (allFree >= need * 0.95) need = Math.min(need, allFree);
+    }
     const app = r.appId ? await apps.get(r.appId).catch(() => null) : null;
 
     const running: Running[] = [];
@@ -375,12 +455,15 @@ export class Coordinator {
     }
     const plan = planStart({
       needMB: need,
-      freeMB: this.#freeMB(memory, reserveMB),
-      capacityMB: capacityMB(memory, reserveMB),
+      freeMB: freeNow,
+      capacityMB: capacity,
       running,
       policy: r.policy,
       manual: r.origin === 'manual',
     });
+
+    const hopeless = plan.kind === 'wait' && this.#live.size === 0;
+    r.unblockedSince = hopeless ? (r.unblockedSince ?? this.#d.now()) : null;
 
     switch (plan.kind) {
       case 'impossible':
@@ -388,11 +471,14 @@ export class Coordinator {
       case 'start':
         return this.#launch(r, row.name, need, plan.stop);
       case 'wait':
+        if (r.unblockedSince !== null && this.#d.now() - r.unblockedSince >= HOPELESS_MS)
+          return this.#settle(r, 'failed', 'insufficient_total_memory');
         if (row.state !== 'queued') await this.#setState(r.podId, 'queued');
         return this.#update(r, { state: 'waiting', proposal: [], blockers: [...plan.blockers, ...loading] });
       case 'ask': {
-        if (confirmed && plan.proposal.every((id) => confirmed.includes(id)))
+        if (r.agreed && plan.proposal.every((id) => r.agreed?.includes(id)))
           return this.#launch(r, row.name, need, plan.proposal);
+        r.agreed = null;
         const first = r.state !== 'needs_confirmation';
         await this.#update(r, {
           state: 'needs_confirmation',
@@ -412,12 +498,41 @@ export class Coordinator {
     } catch (e) {
       return this.#settle(r, 'failed', asPodkilnError(e).code);
     }
+    if (stop.length > 0 && !(await this.#d.runtime.hasImage(pod.image))) return this.#pullFirst(r, pod, stop);
+    // Somebody may have started to use one of them while we were asking around.
+    const spares = r.policy === 'rule' && !r.agreed;
+    if (spares && stop.some((id) => this.#d.activity.inFlight(id) > 0)) return this.#evaluate(r);
+
     const live = this.#addLive(pod, claimMB);
     const stops = stop.map((id) => this.#stop(id, r.actor, { madeRoomFor: podName }));
+    for (const s of stops) s.catch(() => {}); // awaited in #bringUp
     await this.#setState(pod.id, 'starting');
     await this.#update(r, { state: 'starting', proposal: [], blockers: [] });
-    await this.#d.audit.write({ actor: r.actor, action: 'pod.start', podId: pod.id, podName, appId: r.appId });
+    await this.#note({ actor: r.actor, action: 'pod.start', podId: pod.id, podName, appId: r.appId });
     live.starting = this.#bringUp(live, stops).catch((e) => this.#startFailed(live, e));
+  }
+
+  /** A wrong name or a long download should not cost anybody their running pod. */
+  async #pullFirst(r: OpenRequest, pod: ResolvedPod, inTheWay: string[]): Promise<void> {
+    if (!r.pulling) {
+      r.pulling = true;
+      const { runtime, events } = this.#d;
+      runtime
+        .pull(pod.image, (percent) => events.emit({ type: 'pull', podId: pod.id, percent }))
+        .then(
+          () => {
+            r.pulling = false;
+            this.#lookAgain();
+          },
+          (e) => {
+            r.pulling = false;
+            return this.#decide(() => this.#settle(r, 'failed', asPodkilnError(e).code));
+          },
+        )
+        .catch(() => {});
+    }
+    await this.#setState(r.podId, 'queued');
+    await this.#update(r, { state: 'waiting', proposal: [], blockers: inTheWay });
   }
 
   async #bringUp(live: Live, stops: Promise<void>[]): Promise<void> {
@@ -431,9 +546,10 @@ export class Coordinator {
       abort.signal,
     );
     abort.signal.throwIfAborted();
-    const { address, containerId } = await runtime.start(pod);
+    // Read again: folders may have changed during a long download.
+    const { address, containerId } = await runtime.start(await pods.resolve(pod.id));
     live.address = address;
-    await pods.setState(pod.id, 'starting', { address, containerId });
+    await this.#save(`pod:${pod.id}`, () => pods.setState(pod.id, 'starting', { address, containerId }));
     await this.#finishStart(live);
   }
 
@@ -461,15 +577,17 @@ export class Coordinator {
     // A crashed container stays, so its log can be read.
     if (error.code !== 'pod_failed') await this.#d.runtime.stop(podId, 0).catch(() => {});
     this.#live.delete(podId);
+    // Listed now: a request that comes later starts the pod anew.
+    const affected = [...this.#open.values()].filter((r) => r.podId === podId);
     await this.#setState(podId, 'error', { error: error.code });
-    await this.#d.audit.write({
+    await this.#note({
       actor: 'system',
       action: 'pod.failed',
       podId,
       podName: live.pod.name,
       detail: { code: error.code, message: error.message },
     });
-    for (const r of [...this.#open.values()]) if (r.podId === podId) await this.#settle(r, 'failed', error.code);
+    for (const r of affected) await this.#settle(r, 'failed', error.code);
     this.#lookAgain();
   }
 
@@ -493,7 +611,7 @@ export class Coordinator {
     live.state = 'stopping';
     live.abort.abort(new PodkilnError('cancelled', 'The pod was stopped'));
     await this.#setState(id, 'stopping');
-    await this.#d.audit.write({ actor, action: 'pod.stop', podId: id, podName: name, detail });
+    await this.#note({ actor, action: 'pod.stop', podId: id, podName: name, detail });
     await live.starting;
     try {
       await this.#d.runtime.stop(id, graceSec);
@@ -532,8 +650,18 @@ export class Coordinator {
    */
   #freeMB(memory: HostMemory, reserveMB: number): number {
     const claims = [...this.#live.values()].reduce((sum, l) => sum + l.claimMB, 0);
-    const inUse = this.#live.size > 0 ? Math.max(0, memory.gpuUsedMB - (this.#baselineMB ?? 0)) : 0;
+    const inUse = this.#live.size > 0 ? Math.max(0, memory.gpuUsedMB - (this.#baseline?.gpuMB ?? 0)) : 0;
     return freeForPodsMB(memory, reserveMB, Math.max(0, claims - inUse));
+  }
+
+  /** The lowest reading counts: right after a stop, memory may not be free yet. */
+  #noteBaseline(m: HostMemory): void {
+    if (this.#live.size > 0) return;
+    const systemMB = m.memTotalMB - m.memAvailableMB;
+    this.#baseline = {
+      gpuMB: Math.min(this.#baseline?.gpuMB ?? m.gpuUsedMB, m.gpuUsedMB),
+      systemMB: Math.min(this.#baseline?.systemMB ?? systemMB, systemMB),
+    };
   }
 
   async #busyPods(): Promise<Set<string>> {
@@ -554,13 +682,31 @@ export class Coordinator {
   /** Something changed; waiting requests may fit now. */
   #lookAgain(): void {
     if (this.#closed) return;
-    void this.#decide(async () => {
-      for (const r of [...this.#open.values()]) if (r.state !== 'starting') await this.#evaluate(r, null);
-    }).catch(() => {});
+    void this.#decide(() => this.#evaluateAll()).catch(() => {});
+  }
+
+  /** Never throws: a database that is away for a moment must not leave a pod half started or half stopped. */
+  async #save(key: string, write: () => Promise<unknown>): Promise<void> {
+    this.#unsaved.set(key, write);
+    try {
+      await write();
+      if (this.#unsaved.get(key) === write) this.#unsaved.delete(key);
+      if (this.#unsaved.size === 0) this.#reportSave(null);
+    } catch (e) {
+      this.#reportSave(e as Error);
+    }
+  }
+
+  async #saveAgain(): Promise<void> {
+    for (const [key, write] of [...this.#unsaved]) await this.#save(key, write);
+  }
+
+  async #note(entry: Parameters<AuditLog['write']>[0]): Promise<void> {
+    await this.#d.audit.write(entry).catch((e) => console.error('the audit log misses an entry:', e.message));
   }
 
   async #setState(podId: string, state: PodState, over: Parameters<PodService['setState']>[2] = {}): Promise<void> {
-    await this.#d.pods.setState(podId, state, over);
+    await this.#save(`pod:${podId}`, () => this.#d.pods.setState(podId, state, over));
     this.#d.events.emit({ type: 'pod', podId, state, ...(over.error !== undefined && { error: over.error }) });
   }
 
@@ -570,10 +716,13 @@ export class Coordinator {
   ): Promise<void> {
     const before = r.state;
     Object.assign(r, change);
-    await this.#d.db
-      .update(requests)
-      .set({ ...change, updatedAt: new Date() })
-      .where(eq(requests.id, r.id));
+    const { state, proposal, blockers, expiresAt } = r;
+    await this.#save(`request:${r.id}`, () =>
+      this.#d.db
+        .update(requests)
+        .set({ state, proposal, blockers, expiresAt, updatedAt: new Date() })
+        .where(eq(requests.id, r.id)),
+    );
     if (r.state !== before || change.state === 'waiting') this.#emitRequest(r);
   }
 
@@ -582,9 +731,14 @@ export class Coordinator {
     r.state = state;
     r.error = error;
     this.#open.delete(r.id);
-    await this.#d.db.update(requests).set({ state, error, updatedAt: new Date() }).where(eq(requests.id, r.id));
+    this.#settling.set(r.id, view(r));
+    await this.#save(`request:${r.id}`, async () => {
+      await this.#d.db.update(requests).set({ state, error, updatedAt: new Date() }).where(eq(requests.id, r.id));
+      this.#settling.delete(r.id);
+    });
     if (!this.#live.has(r.podId) && ![...this.#open.values()].some((o) => o.podId === r.podId)) {
-      if ((await this.#d.pods.row(r.podId)).state === 'queued') await this.#setState(r.podId, 'stopped');
+      const row = await this.#d.pods.row(r.podId).catch(() => null);
+      if (row?.state === 'queued') await this.#setState(r.podId, 'stopped');
     }
     this.#emitRequest(r);
     if (state === 'ready') r.settled.resolve();
@@ -604,8 +758,8 @@ export class Coordinator {
 }
 
 function view(r: OpenRequest): StartRequest {
-  const { actor: _a, waiters: _w, settled: _s, ...rest } = r;
-  return { ...rest };
+  const { id, podId, appId, origin, policy, state, proposal, blockers, error, expiresAt } = r;
+  return { id, podId, appId, origin, policy, state, proposal, blockers, error, expiresAt };
 }
 
 function orAbort<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {

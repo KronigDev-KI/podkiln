@@ -56,6 +56,10 @@ test('without a pod it starts the selected one, and pods can be named', async ()
   expect((await call('POST', '/apps/studio/activate', { pod: 'large' })).body.pod).toBe(b);
 });
 
+test('activating needs no body', async () => {
+  expect((await call('POST', '/apps/studio/activate')).status).toBe(202);
+});
+
 test('refuses pods and apps that are not its own', async () => {
   expect((await call('POST', '/apps/studio/activate', { pod: secret })).body.error.code).toBe('pod_not_allowed');
   for (const url of ['/apps/other', '/apps/nonexistent']) {

@@ -6,11 +6,11 @@ import type { FoundKey } from '../auth/keys.ts';
 import type { StartRequest } from '../coordinator/coordinator.ts';
 import type { Kiln } from '../kiln.ts';
 import type { AppView } from '../services/apps.ts';
-import { openStream } from './sse.ts';
+import { onAbort, openStream } from './sse.ts';
 
 const Slug = z.strictObject({ slug: z.string().max(40) });
 const Id = z.strictObject({ id: z.uuid() });
-const Activate = z.strictObject({ pod: z.string().max(80).optional() });
+const Activate = z.strictObject({ pod: z.string().max(80).optional() }).nullish();
 type Slug = z.infer<typeof Slug>;
 type Id = z.infer<typeof Id>;
 
@@ -111,7 +111,7 @@ export function controlRoutes(kiln: Kiln, guard: Guard): FastifyPluginAsync {
       async (req, reply) => {
         const a = await appFor(req);
         const own = (await pods.list()).filter((p) => a.podIds.includes(p.id));
-        const wanted = req.body.pod ?? a.activePodId;
+        const wanted = req.body?.pod ?? a.activePodId;
         if (!wanted) throw new PodkilnError('pod_not_found', 'No pod is selected for this app');
         const pod = own.find((p) => p.id === wanted) ?? own.find((p) => p.name === wanted);
         if (!pod) throw new PodkilnError('pod_not_allowed', 'This app may not use that pod');
@@ -169,7 +169,7 @@ export function controlRoutes(kiln: Kiln, guard: Guard): FastifyPluginAsync {
         const stop = events.subscribe((e) => {
           if (concerns(e)) stream.send(e);
         });
-        stream.closed.addEventListener('abort', stop);
+        onAbort(stream.closed, stop);
       },
     );
   };

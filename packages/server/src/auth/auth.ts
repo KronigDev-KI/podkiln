@@ -8,15 +8,15 @@ import { hashPassword, verifyPassword } from './password.ts';
 
 const SESSION_MS = 30 * 86_400_000;
 const WINDOW_MS = 60_000;
-const MAX_FAILURES = 5;
+const MAX_ATTEMPTS = 5;
 
 const same = (a: string, b: string) => timingSafeEqual(Buffer.from(hashToken(a)), Buffer.from(hashToken(b)));
 
 export class AuthService {
   readonly #db: Db;
   readonly #code = randomToken(9);
-  /** Failed attempts per client address within the last minute. */
-  readonly #failures = new Map<string, number[]>();
+  /** Attempts per client address within the last minute. */
+  readonly #attempts = new Map<string, number[]>();
 
   constructor(db: Db) {
     this.#db = db;
@@ -33,9 +33,8 @@ export class AuthService {
 
   async setup(code: string, password: string, client: string): Promise<string> {
     if (await this.isSetUp()) throw new PodkilnError('already_set_up', 'Podkiln already has an owner');
-    this.#guard(client);
+    this.#attempt(client);
     if (!same(code, this.#code)) {
-      this.#fail(client);
       throw new PodkilnError('invalid_setup_code', 'The setup code is wrong; it is in the container log');
     }
     const created = await this.#db
@@ -43,27 +42,27 @@ export class AuthService {
       .values({ id: 1, passwordHash: await hashPassword(password) })
       .onConflictDoNothing()
       .returning();
+    this.#attempts.delete(client);
     if (created.length === 0) throw new PodkilnError('already_set_up', 'Podkiln already has an owner');
     return this.#open();
   }
 
   async login(password: string, client: string): Promise<string> {
-    this.#guard(client);
+    this.#attempt(client);
     if (!(await this.#matches(password))) {
-      this.#fail(client);
       throw new PodkilnError('invalid_credentials', 'Wrong password');
     }
-    this.#failures.delete(client);
+    this.#attempts.delete(client);
     return this.#open();
   }
 
   /** Changes the password and signs out everywhere else. */
   async changePassword(current: string, next: string, token: string, client: string): Promise<void> {
-    this.#guard(client);
+    this.#attempt(client);
     if (!(await this.#matches(current))) {
-      this.#fail(client);
       throw new PodkilnError('invalid_credentials', 'Wrong password');
     }
+    this.#attempts.delete(client);
     await this.#db.update(admin).set({ passwordHash: await hashPassword(next) });
     await this.#db.delete(sessions).where(ne(sessions.tokenHash, hashToken(token)));
   }
@@ -94,14 +93,10 @@ export class AuthService {
     return row ? verifyPassword(password, row.passwordHash) : false;
   }
 
-  #guard(client: string): void {
-    const recent = (this.#failures.get(client) ?? []).filter((t) => t > Date.now() - WINDOW_MS);
-    if (recent.length === 0) this.#failures.delete(client);
-    else this.#failures.set(client, recent);
-    if (recent.length >= MAX_FAILURES) throw new PodkilnError('rate_limited', 'Too many attempts; wait a minute');
-  }
-
-  #fail(client: string): void {
-    this.#failures.set(client, [...(this.#failures.get(client) ?? []), Date.now()]);
+  /** Counts the attempt before the slow check, or many at once would all slip through. */
+  #attempt(client: string): void {
+    const recent = (this.#attempts.get(client) ?? []).filter((t) => t > Date.now() - WINDOW_MS);
+    if (recent.length >= MAX_ATTEMPTS) throw new PodkilnError('rate_limited', 'Too many attempts; wait a minute');
+    this.#attempts.set(client, [...recent, Date.now()]);
   }
 }

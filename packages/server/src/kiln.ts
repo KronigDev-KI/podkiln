@@ -1,7 +1,9 @@
+import { and, inArray, lt } from 'drizzle-orm';
 import { type Adapter, adapters } from './adapters/index.ts';
 import { Activity } from './coordinator/activity.ts';
 import { Coordinator } from './coordinator/coordinator.ts';
 import type { Db } from './db/client.ts';
+import { requests } from './db/schema.ts';
 import { EventBus } from './events.ts';
 import { History } from './host/history.ts';
 import type { HostProbe, HostSample } from './host/types.ts';
@@ -65,6 +67,12 @@ export async function createKiln(o: KilnOptions) {
     events.emit({ type: 'metrics', sample: latest });
     if (samples++ % 5 === 0) await history.record(latest);
   }
+  async function tidy(): Promise<void> {
+    await history.compact();
+    const old = new Date(Date.now() - 30 * 86_400_000);
+    const over = ['ready', 'failed', 'expired', 'cancelled'] as const;
+    await o.db.delete(requests).where(and(lt(requests.updatedAt, old), inArray(requests.state, [...over])));
+  }
   const every = (ms: number, what: string, run: () => Promise<void>) => {
     const report = reporter(what);
     timers.push(
@@ -99,7 +107,8 @@ export async function createKiln(o: KilnOptions) {
     start() {
       coordinator.start();
       every(2000, 'reading the machine', sample);
-      every(3_600_000, 'compacting history', () => history.compact());
+      void tidy().catch((e) => console.error('tidying up failed:', e.message));
+      every(3_600_000, 'tidying up', tidy);
     },
     async close() {
       timers.forEach(clearInterval);

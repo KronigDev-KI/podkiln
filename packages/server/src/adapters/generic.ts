@@ -8,5 +8,5 @@ export const generic: Adapter = {
   },
   // Open requests through the proxy are counted separately.
   busy: async () => false,
-  isPassive: () => false,
+  isPassive: (method, path, pod) => method === 'GET' && path === pod.healthPath,
 };

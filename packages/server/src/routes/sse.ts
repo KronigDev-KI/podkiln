@@ -7,14 +7,27 @@ export function openStream(reply: FastifyReply): { send(data: unknown): void; en
   const { raw } = reply;
   raw.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
   raw.flushHeaders();
-  const beat = setInterval(() => raw.write(':\n\n'), 25_000);
-  raw.once('close', () => {
+  /** A client that does not read must not fill our memory. */
+  const write = (text: string) => {
+    if (raw.writableLength > 4_000_000) raw.destroy();
+    else raw.write(text);
+  };
+  const beat = setInterval(() => write(':\n\n'), 25_000);
+  const closed = () => {
     clearInterval(beat);
     abort.abort();
-  });
+  };
+  raw.once('close', closed);
+  if (raw.destroyed) closed();
   return {
-    send: (data) => void raw.write(`data: ${JSON.stringify(data)}\n\n`),
+    send: (data) => write(`data: ${JSON.stringify(data)}\n\n`),
     end: () => void raw.end(),
     closed: abort.signal,
   };
+}
+
+/** Also runs when the signal was aborted before. */
+export function onAbort(signal: AbortSignal, run: () => void): void {
+  if (signal.aborted) run();
+  else signal.addEventListener('abort', run, { once: true });
 }

@@ -20,6 +20,7 @@ export const ERROR_STATUS = {
   needs_confirmation: 409,
   pod_running: 409,
   no_free_port: 409,
+  folder_not_available: 409,
   insufficient_total_memory: 409,
   rate_limited: 429,
   internal: 500,
