@@ -20,6 +20,10 @@ export async function openMachine(config: Config): Promise<{ runtime: Runtime; p
     const { createNvidiaProbe } = await import('./host/nvidia.ts');
     return { runtime, probe: createNvidiaProbe(options) };
   }
+  if (config.gpu === 'none') {
+    const { createCpuProbe } = await import('./host/cpu.ts');
+    return { runtime, probe: createCpuProbe(options) };
+  }
   const { createAmdProbe } = await import('./host/amd.ts');
   return { runtime, probe: createAmdProbe(options) };
 }

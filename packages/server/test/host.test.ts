@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { createAmdProbe } from '../src/host/amd.ts';
+import { createCpuProbe } from '../src/host/cpu.ts';
 import { History } from '../src/host/history.ts';
 import { parseNvidiaSmi } from '../src/host/nvidia.ts';
 import type { HostSample } from '../src/host/types.ts';
@@ -79,7 +80,19 @@ describe('AMD probe', () => {
   });
 
   test('says so when there is no AMD GPU', async () => {
-    await expect(probe().read()).rejects.toThrow(/No AMD GPU/);
+    await expect(probe().read()).rejects.toMatchObject({ code: 'gpu_not_found' });
+  });
+
+  test('without a GPU, pods share the system memory', async () => {
+    const sample = await createCpuProbe({ proc: join(root, 'proc'), diskPaths: [root] }).read();
+    expect(sample.memory).toEqual({
+      unified: true,
+      gpuTotalMB: 128_000,
+      gpuUsedMB: 28_000,
+      memTotalMB: 128_000,
+      memAvailableMB: 100_000,
+    });
+    expect(sample.gpu).toEqual({ name: 'No GPU', utilPct: null, tempC: null, powerW: null });
   });
 });
 

@@ -1,5 +1,6 @@
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { PodkilnError } from '@podkiln/shared';
 import { createCpuMeter, readDisks, readMeminfo, readNumber, readText } from './linux.ts';
 import type { HostProbe } from './types.ts';
 
@@ -28,7 +29,7 @@ export function createAmdProbe({ sys = '/sys', proc = '/proc', diskPaths = [] }:
       }),
     );
     const found = cards.filter((c) => c !== null).sort((a, b) => b.vram - a.vram)[0];
-    if (!found) throw new Error('No AMD GPU found');
+    if (!found) throw new PodkilnError('gpu_not_found', 'No AMD GPU found; is the amdgpu driver loaded?');
     return found;
   }
 

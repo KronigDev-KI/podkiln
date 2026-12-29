@@ -6,6 +6,7 @@ import type { Db } from '../db/client.ts';
 import { requests } from '../db/schema.ts';
 import type { EventBus } from '../events.ts';
 import type { HostProbe } from '../host/types.ts';
+import { reporter } from '../log.ts';
 import { planStart, type Running } from '../planner/evict.ts';
 import { capacityMB, freeForPodsMB, type HostMemory } from '../planner/memory.ts';
 import type { ResolvedPod, Runtime } from '../runtime/types.ts';
@@ -111,7 +112,15 @@ export class Coordinator {
   }
 
   start(intervalMs = 5000): void {
-    this.#timer = setInterval(() => this.tick().catch((e) => console.error('coordinator tick failed', e)), intervalMs);
+    const report = reporter('looking after the pods');
+    this.#timer = setInterval(
+      () =>
+        this.tick().then(
+          () => report(null),
+          (e) => report(e),
+        ),
+      intervalMs,
+    );
   }
 
   /** Stops deciding. Pods keep running and are adopted after a restart. */
@@ -172,7 +181,13 @@ export class Coordinator {
         settled,
       };
       this.#open.set(r.id, r);
-      await this.#evaluate(r, null);
+      try {
+        await this.#evaluate(r, null);
+      } catch (e) {
+        // Told to the caller now, so it must not start by itself later.
+        await this.#settle(r, 'failed', asPodkilnError(e).code);
+        throw e;
+      }
       return view(r);
     });
   }

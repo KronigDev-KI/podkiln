@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { PodkilnError } from '@podkiln/shared';
 import { createCpuMeter, readDisks, readMeminfo } from './linux.ts';
 import type { GpuSample, HostProbe } from './types.ts';
 
@@ -27,7 +28,9 @@ export function createNvidiaProbe({ proc = '/proc', diskPaths = [] as string[] }
           '--format=csv,noheader,nounits',
         ],
         { timeout: 5000 },
-      );
+      ).catch(() => {
+        throw new PodkilnError('gpu_not_found', 'nvidia-smi does not answer');
+      });
       const { totalMB, usedMB, gpu } = parseNvidiaSmi(stdout.split('\n')[0] ?? '');
       const [mem, cpuPct, disks] = await Promise.all([readMeminfo(proc), cpu(), readDisks(diskPaths)]);
       return { memory: { unified: false, gpuTotalMB: totalMB, gpuUsedMB: usedMB, ...mem }, gpu, cpuPct, disks };

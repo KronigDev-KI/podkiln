@@ -24,6 +24,7 @@ export const ERROR_STATUS = {
   rate_limited: 429,
   internal: 500,
   image_pull_failed: 502,
+  gpu_not_found: 503,
   memory_busy: 503,
   awaiting_confirmation: 503,
   pod_asleep: 503,

@@ -5,6 +5,7 @@ import type { Db } from './db/client.ts';
 import { EventBus } from './events.ts';
 import { History } from './host/history.ts';
 import type { HostProbe, HostSample } from './host/types.ts';
+import { reporter } from './log.ts';
 import type { ResolvedPod, Runtime } from './runtime/types.ts';
 import { AppService } from './services/apps.ts';
 import { AuditLog } from './services/audit.ts';
@@ -65,7 +66,17 @@ export async function createKiln(o: KilnOptions) {
     if (samples++ % 5 === 0) await history.record(latest);
   }
   const every = (ms: number, what: string, run: () => Promise<void>) => {
-    timers.push(setInterval(() => run().catch((e) => console.error(`${what} failed:`, e.message)), ms));
+    const report = reporter(what);
+    timers.push(
+      setInterval(
+        () =>
+          run().then(
+            () => report(null),
+            (e) => report(e),
+          ),
+        ms,
+      ),
+    );
   };
 
   return {

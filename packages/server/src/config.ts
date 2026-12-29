@@ -14,7 +14,7 @@ const Env = z.object({
   /** Folder on the host. Pods may only mount paths below it or below PODKILN_EXTRA_ROOTS. */
   PODKILN_DATA_DIR: z.string().default('/srv/podkiln'),
   PODKILN_EXTRA_ROOTS: z.string().default(''),
-  PODKILN_GPU: z.enum(['amd', 'nvidia']).default('amd'),
+  PODKILN_GPU: z.enum(['amd', 'nvidia', 'none']).default('amd'),
   /** Host ids of the video and render groups, separated by ",". */
   PODKILN_GPU_GROUPS: z
     .string()
@@ -34,7 +34,7 @@ export type Config = {
   podPorts: { from: number; to: number };
   dataDir: string;
   mountRoots: string[];
-  gpu: 'amd' | 'nvidia';
+  gpu: 'amd' | 'nvidia' | 'none';
   gpuGroups: string[];
   podNetwork: string;
   demo: boolean;

@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { PodkilnError } from '@podkiln/shared';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { readUntil, type TestServer, testServer } from './helpers/server.ts';
 
@@ -76,6 +77,20 @@ describe('pods', () => {
     expect((await s.admin('POST', `/requests/${requestId}/confirm`)).status).toBe(202);
     await settled(b, 'ready');
     expect((await s.k.pods.get(a)).state).toBe('stopped');
+  });
+
+  test('a machine that cannot be read is reported, and nothing starts later by surprise', async () => {
+    const id = await s.k.pod('a', 1000);
+    const read = s.k.probe.read;
+    s.k.probe.read = async () => {
+      throw new PodkilnError('gpu_not_found', 'No AMD GPU found');
+    };
+    const res = await s.admin('POST', `/pods/${id}/start`);
+    expect([res.status, res.body.error.code]).toEqual([503, 'gpu_not_found']);
+    s.k.probe.read = read;
+    await s.k.pass(10);
+    expect(s.k.coordinator.listOpen()).toEqual([]);
+    expect((await s.k.pods.get(id)).state).toBe('stopped');
   });
 
   test('says at once when a pod can never fit', async () => {
