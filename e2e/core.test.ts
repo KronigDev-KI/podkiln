@@ -5,7 +5,7 @@ import { afterAll, beforeAll, expect, test } from 'vitest';
 const run = promisify(execFile);
 const PORT = 18_270;
 const base = `http://127.0.0.1:${PORT}`;
-const env = { ...process.env, PODKILN_PORT: String(PORT), PODKILN_POD_PORTS: '18300-18309' };
+const env = { ...process.env, PODKILN_PORT: String(PORT), PODKILN_POD_PORTS: '18300-18309', PODKILN_DEMO: 'empty' };
 /** Has its own project name, so a demo you run yourself is left alone. */
 const compose = async (...args: string[]) =>
   (

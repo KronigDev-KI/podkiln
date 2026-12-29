@@ -47,7 +47,7 @@ test('demo mode has 128 GB of unified memory and touches neither Docker nor othe
     graceSec: 1,
   });
   expect((await fetch(address)).status).toBe(503);
-  expect((await probe.read()).memory).toMatchObject({ unified: true, memTotalMB: 128_000 });
+  expect((await probe.read()).memory).toMatchObject({ unified: true, memTotalMB: 131_072 });
   await runtime.stop('a', 0);
   await runtime.close();
   expect(touched).toEqual([]);

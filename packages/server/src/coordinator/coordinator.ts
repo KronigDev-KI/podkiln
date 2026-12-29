@@ -40,6 +40,8 @@ type OpenRequest = StartRequest & {
   joining: number;
   /** Pods the owner agreed to stop. */
   agreed: string[] | null;
+  /** They picked these pods themselves, so exactly these stop. */
+  picked: boolean;
   pulling: boolean;
   /** Since when it waits although no pod is in the way. */
   unblockedSince: number | null;
@@ -214,6 +216,7 @@ export class Coordinator {
         waiters: 0,
         joining: input.origin === 'wake' ? 1 : 0,
         agreed: null,
+        picked: false,
         pulling: false,
         unblockedSince: null,
         settled,
@@ -245,12 +248,18 @@ export class Coordinator {
     return [...this.#open.values()].map(view);
   }
 
-  /** Agrees to the pods shown. If others would have to go by now, it asks again. */
-  async confirm(requestId: string): Promise<StartRequest> {
+  /**
+   * Agrees to the pods shown, or to the ones in `stop`. If others would have to
+   * go by now, or the choice frees too little, it asks again.
+   */
+  async confirm(requestId: string, stop?: string[]): Promise<StartRequest> {
     return this.#decide(async () => {
       const r = this.#open.get(requestId);
       if (r?.state === 'needs_confirmation') {
-        r.agreed = r.proposal;
+        const absent = stop?.filter((id) => this.#live.get(id)?.state !== 'ready') ?? [];
+        if (absent.length > 0) throw new PodkilnError('invalid_input', 'Only running pods can stop', { pods: absent });
+        r.agreed = stop ?? r.proposal;
+        r.picked = stop !== undefined;
         await this.#evaluate(r);
       }
       return r ? view(r) : this.get(requestId);
@@ -341,7 +350,7 @@ export class Coordinator {
     return {
       totalMB: capacityMB(memory, reserveMB, this.#baseline ?? undefined),
       freeMB: this.#freeMB(memory, reserveMB),
-      pods: [...this.#live].map(([podId, l]) => ({ podId, usedMB: l.claimMB })),
+      pods: [...this.#live].map(([podId, l]) => ({ podId, usedMB: l.claimMB, state: l.state })),
     };
   }
 
@@ -476,7 +485,16 @@ export class Coordinator {
         if (row.state !== 'queued') await this.#setState(r.podId, 'queued');
         return this.#update(r, { state: 'waiting', proposal: [], blockers: [...plan.blockers, ...loading] });
       case 'ask': {
-        if (r.agreed && plan.proposal.every((id) => r.agreed?.includes(id)))
+        if (r.agreed && r.picked) {
+          const stop = running.filter((p) => r.agreed?.includes(p.podId));
+          if (freeNow + stop.reduce((sum, p) => sum + p.usedMB, 0) >= need)
+            return this.#launch(
+              r,
+              row.name,
+              need,
+              stop.map((p) => p.podId),
+            );
+        } else if (r.agreed && plan.proposal.every((id) => r.agreed?.includes(id)))
           return this.#launch(r, row.name, need, plan.proposal);
         r.agreed = null;
         const first = r.state !== 'needs_confirmation';

@@ -1,4 +1,5 @@
 import cookie from '@fastify/cookie';
+import files from '@fastify/static';
 import swagger from '@fastify/swagger';
 import { PodkilnError } from '@podkiln/shared';
 import { sql } from 'drizzle-orm';
@@ -15,15 +16,27 @@ import { adminRoutes } from './routes/admin.ts';
 import { authRoutes } from './routes/auth.ts';
 import { controlRoutes } from './routes/control.ts';
 
+const CSP = [
+  "default-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
+
 export type AppDeps = {
   kiln: Kiln;
   auth: AuthService;
   keys: KeyService;
   ports: PortManager;
+  /** Built web interface. Without it only the API is served. */
+  webDir?: string;
   logger?: { level: string; stream?: { write(line: string): void } } | false;
 };
 
-export async function buildApp({ kiln, auth, keys, ports, logger = false }: AppDeps): Promise<FastifyInstance> {
+export async function buildApp({ kiln, auth, keys, ports, webDir, logger = false }: AppDeps): Promise<FastifyInstance> {
   const app = Fastify({
     forceCloseConnections: true,
     http: { shouldUpgradeCallback: isWebSocket },
@@ -53,7 +66,27 @@ export async function buildApp({ kiln, auth, keys, ports, logger = false }: AppD
     req.log.error(error);
     return reply.code(500).send(new PodkilnError('internal', 'Something went wrong; the log has details').toJSON());
   });
-  app.setNotFoundHandler((_req, reply) => reply.code(404).send(new PodkilnError('not_found', 'Nothing here').toJSON()));
+  app.setNotFoundHandler((req, reply) => {
+    // The interface has its own router, so every page address loads the same file.
+    const page =
+      webDir && req.method === 'GET' && !/^\/(api|e)(\/|$)/.test(req.url) && req.headers.accept?.includes('text/html');
+    if (page) return reply.sendFile('index.html');
+    return reply.code(404).send(new PodkilnError('not_found', 'Nothing here').toJSON());
+  });
+  if (webDir) {
+    await app.register(files, {
+      root: webDir,
+      cacheControl: false,
+      setHeaders(reply, path) {
+        // Names under assets/ change with their content.
+        const fixed = /[\\/]assets[\\/]/.test(path);
+        reply.header('cache-control', fixed ? 'public, max-age=31536000, immutable' : 'no-cache');
+        reply.header('content-security-policy', CSP);
+        reply.header('x-content-type-options', 'nosniff');
+        reply.header('referrer-policy', 'no-referrer');
+      },
+    });
+  }
 
   await app.register(cookie);
   await app.register(swagger, {

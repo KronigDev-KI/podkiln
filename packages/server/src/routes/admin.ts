@@ -10,6 +10,8 @@ import { onAbort, openStream } from './sse.ts';
 
 const Id = z.strictObject({ id: z.uuid() });
 type Id = z.infer<typeof Id>;
+/** Without a body, the proposed pods stop. */
+const Confirm = z.strictObject({ stop: z.array(z.uuid()).max(100).optional() }).nullish();
 const PodConfig = PodSpec.pick({ env: true, models: true });
 const KeyInput = z
   .strictObject({
@@ -259,10 +261,12 @@ export function adminRoutes(kiln: Kiln, keys: KeyService, guard: Guard, ports: P
       app.get<{ Params: Id }>('/requests/:id', { schema: { tags, summary: 'Read a request', params: Id } }, (req) =>
         coordinator.get(req.params.id),
       );
-      app.post<{ Params: Id }>(
+      app.post<{ Params: Id; Body: z.infer<typeof Confirm> }>(
         '/requests/:id/confirm',
-        { schema: { tags, summary: 'Agree to stop the proposed pods', params: Id } },
-        async (req, reply) => answer(await coordinator.confirm(req.params.id), reply),
+        {
+          schema: { tags, summary: 'Agree to stop the proposed pods, or the ones you name', params: Id, body: Confirm },
+        },
+        async (req, reply) => answer(await coordinator.confirm(req.params.id, req.body?.stop), reply),
       );
       app.post<{ Params: Id }>(
         '/requests/:id/cancel',
@@ -299,15 +303,22 @@ export function adminRoutes(kiln: Kiln, keys: KeyService, guard: Guard, ports: P
     // Machine
     {
       const tags = ['machine'];
-      const Range = z.strictObject({ range: z.enum(['24h', '30d']).default('24h') });
+      const Range = z.strictObject({ range: z.enum(['1h', '24h', '30d']).default('24h') });
       const Page = z.strictObject({
         limit: z.coerce.number().int().min(1).max(500).default(100),
         before: z.coerce.number().int().optional(),
       });
-      app.get('/host', { schema: { tags, summary: 'Current load and memory' } }, async () => ({
-        sample: kiln.latest() ?? (await kiln.probe.read()),
-        memory: await coordinator.memory(),
-      }));
+      app.get('/host', { schema: { tags, summary: 'Current load and memory' } }, async () => {
+        const memory = await coordinator.memory();
+        const pods = memory.pods.map(async (p) => {
+          const busy = p.state === 'ready' && (await coordinator.isBusy(p.podId));
+          return { ...p, busy, idleSec: busy ? 0 : Math.min(kiln.activity.idleSec(p.podId), 1e9) };
+        });
+        return {
+          sample: kiln.latest() ?? (await kiln.probe.read()),
+          memory: { ...memory, pods: await Promise.all(pods) },
+        };
+      });
       app.get<{ Querystring: z.infer<typeof Range> }>(
         '/metrics',
         { schema: { tags, summary: 'History', querystring: Range } },

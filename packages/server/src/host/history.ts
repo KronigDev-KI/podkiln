@@ -9,6 +9,11 @@ export type MetricPoint = { at: string } & Record<(typeof KEYS)[number], number 
 const RAW = 10;
 const COARSE = 900;
 const DAY_MS = 86_400_000;
+const RANGES = {
+  '1h': { ms: DAY_MS / 24, step: 10 },
+  '24h': { ms: DAY_MS, step: 300 },
+  '30d': { ms: 30 * DAY_MS, step: 7200 },
+} as const;
 
 const averages = sql.raw(`jsonb_build_object(${KEYS.map((k) => `'${k}', avg((data->>'${k}')::float8)`).join(', ')})`);
 const bucket = sql.raw(`date_bin('15 minutes', at, 'epoch'::timestamptz)`);
@@ -48,19 +53,13 @@ export class History {
     });
   }
 
-  async query(range: '24h' | '30d', now = new Date()): Promise<MetricPoint[]> {
-    const since = new Date(now.getTime() - (range === '24h' ? DAY_MS : 30 * DAY_MS)).toISOString();
-    const rows =
-      range === '24h'
-        ? await this.#db.execute<{ at: string; data: Omit<MetricPoint, 'at'> }>(
-            sql`select at, data from metrics where resolution = ${RAW} and at >= ${since}::timestamptz order by at`,
-          )
-        : await this.#db.execute<{ at: string; data: Omit<MetricPoint, 'at'> }>(sql`
-            select at, data from metrics where resolution = ${COARSE} and at >= ${since}::timestamptz
-            union all
-            select ${bucket}, ${averages} from metrics
-            where resolution = ${RAW} and at >= ${since}::timestamptz group by 1
-            order by at`);
+  /** A few hundred averaged points, however long the range is. */
+  async query(range: keyof typeof RANGES, now = new Date()): Promise<MetricPoint[]> {
+    const { ms, step } = RANGES[range];
+    const since = new Date(now.getTime() - ms).toISOString();
+    const bin = sql.raw(`date_bin('${step} seconds', at, 'epoch'::timestamptz)`);
+    const rows = await this.#db.execute<{ at: string; data: Omit<MetricPoint, 'at'> }>(sql`
+      select ${bin} as at, ${averages} as data from metrics where at >= ${since}::timestamptz group by 1 order by 1`);
     return rows.map((r) => ({ ...r.data, at: new Date(r.at).toISOString() }));
   }
 }

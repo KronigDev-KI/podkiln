@@ -7,7 +7,8 @@ services:
     image: podkiln:local
     depends_on: { db: { condition: service_healthy } }
     environment:
-      PODKILN_DEMO: "1"
+      # "empty" leaves out the example pods.
+      PODKILN_DEMO: ${PODKILN_DEMO:-1}
       DATABASE_URL: postgres://podkiln:demo@db:5432/podkiln
       # Public on purpose. Never use this file for real work.
       PODKILN_SECRET_KEY: ZGVtby1vbmx5LWRlbW8tb25seS1kZW1vLW9ubHktISE=

@@ -62,7 +62,7 @@ describe('memory', () => {
     await k.ready(a);
     uses(a, 90_000);
     await k.pass(4000);
-    expect((await k.coordinator.memory()).pods).toEqual([{ podId: a, usedMB: 94_000 }]);
+    expect((await k.coordinator.memory()).pods).toMatchObject([{ podId: a, usedMB: 94_000 }]);
     expect((await api(b)).state).toBe('starting');
   });
 

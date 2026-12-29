@@ -7,7 +7,7 @@ import type { Runtime } from './runtime/types.ts';
 /** The machine pods run on: the real one, or a made-up one for demo mode. */
 export async function openMachine(config: Config): Promise<{ runtime: Runtime; probe: HostProbe }> {
   if (config.demo) {
-    const runtime = new SimulatedRuntime({ totalMB: 128_000 });
+    const runtime = new SimulatedRuntime({ totalMB: 131_072 });
     return { runtime, probe: createSimulatedProbe(runtime) };
   }
   // Loaded only here, so demo mode cannot reach Docker at all.
