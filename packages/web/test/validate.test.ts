@@ -64,3 +64,12 @@ test('names become short names', () => {
     'x'.repeat(39),
   ]);
 });
+
+test('a stored secret cannot become an empty text, and a replaced one needs a value', () => {
+  const stored = envRow({ name: 'K', kind: 'secret', set: true });
+  expect(envProblems([{ ...stored, kind: 'plain' }], en)).toEqual({ [stored.key]: en.invalid.secretMoved });
+  expect(envProblems([{ ...stored, kind: 'plain', value: 'x' }], en)).toEqual({});
+  const own = envRow({ name: 'K', kind: 'secret', value: '' }, true);
+  expect(envProblems([own], en)).toEqual({ [own.key]: en.invalid.secretEmpty });
+  expect(envProblems([{ ...own, value: 'x' }], en)).toEqual({});
+});

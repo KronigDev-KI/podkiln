@@ -13,8 +13,8 @@ import { PodAction } from './PodTable.tsx';
 import { useAppState } from './state.tsx';
 import { useToast } from './toast.tsx';
 
-/** Pod ports speak plain HTTP, also when Podkiln itself sits behind HTTPS. */
-export const podUrl = (port: number) => `http://${location.hostname}:${port}/`;
+/** Pod ports speak what the dashboard speaks: compose.https.yml puts both behind HTTPS. */
+export const podUrl = (port: number) => `${location.protocol}//${location.hostname}:${port}/`;
 
 export function Inspector({ podId }: { podId: string }) {
   const { t } = useI18n();

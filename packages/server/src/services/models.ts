@@ -11,13 +11,13 @@ import { asc, eq, inArray, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { downloads, models, podModels, pods, settings } from '../db/schema.ts';
 import type { EventBus } from '../events.ts';
-import type { ModelStore } from '../models/types.ts';
+import { type ModelStore, SPARE_BYTES } from '../models/types.ts';
 import { decryptSecret, encryptSecret } from './secrets.ts';
 
 type Row = typeof downloads.$inferSelect;
 const TOKEN = 'huggingface';
-/** Room that stays free, so logs and the database never run into a full disk. */
-const SPARE_BYTES = 2 * 1024 ** 3;
+/** After the database was away. */
+const AGAIN_MS = 2000;
 
 const pathOf = (row: Pick<Row, 'folder'>, name: string) => `${row.folder}/${name}`;
 /** Addresses can carry a token in their query. */
@@ -29,7 +29,7 @@ export class ModelService {
   readonly #store: ModelStore;
   readonly #key: Buffer;
   readonly #events: EventBus;
-  #current: { id: string; abort: AbortController; done: Promise<void> } | null = null;
+  #current: { id: string; abort: AbortController; done: Promise<void>; made: Set<string> } | null = null;
   #work: Promise<void> | null = null;
   #again = false;
   #closed = false;
@@ -44,10 +44,6 @@ export class ModelService {
 
   /** Picks up downloads that a restart interrupted. */
   async start(): Promise<void> {
-    await this.#db
-      .update(downloads)
-      .set({ state: 'queued' })
-      .where(inArray(downloads.state, ['running', 'checking']));
     this.#wake();
     await this.scan();
   }
@@ -101,13 +97,16 @@ export class ModelService {
   }
 
   async #look(): Promise<void> {
-    const found = await this.#store.scan();
+    // First the list, then the folder: a download that ends in between is not taken for a deleted file.
     const known = await this.#db.select().from(models);
+    const found = await this.#store.scan();
     const paths = new Set(found.map((f) => f.path));
     let changed = false;
     for (const f of found) {
       const old = known.find((k) => k.path === f.path);
       if (old && old.sizeBytes === f.sizeBytes && !old.missing) continue;
+      // Reading a large folder takes a while; the file may be gone by now.
+      if (!(await this.#store.exists(f.path))) continue;
       changed = true;
       await this.#db
         .insert(models)
@@ -115,7 +114,7 @@ export class ModelService {
         .onConflictDoUpdate({ target: models.path, set: { sizeBytes: f.sizeBytes, missing: false } });
     }
     for (const k of known) {
-      if (paths.has(k.path) || k.missing) continue;
+      if (paths.has(k.path) || k.missing || (await this.#store.exists(k.path))) continue;
       changed = true;
       // A pod may still name it; then the person should see what is wrong.
       await this.#db.update(models).set({ missing: true }).where(eq(models.id, k.id));
@@ -178,15 +177,19 @@ export class ModelService {
   async cancel(id: string): Promise<void> {
     const [row] = await this.#db.delete(downloads).where(eq(downloads.id, id)).returning();
     if (!row) throw new PodkilnError('download_not_found', 'No such download', { id });
+    const made = new Set(row.made);
     if (this.#current?.id === id) {
-      this.#current.abort.abort();
+      const current = this.#current;
+      current.abort.abort();
       // The file is closed only after the loader let go of it.
-      await this.#current.done;
+      await current.done;
+      for (const name of current.made) made.add(name);
     }
+    const paths = row.files.map((f) => pathOf(row, f.name));
+    const [kept] = await this.#db.select().from(models).where(inArray(models.path, paths)).limit(1);
     for (const f of row.files) {
-      await this.#store.discard(pathOf(row, f.name));
-      // Parts that were complete already, or a file that got ready this very moment.
-      await this.#store.remove(pathOf(row, f.name));
+      // Complete parts go too, but only those this download made: somebody may have put a file here by hand.
+      await this.#store.discard(pathOf(row, f.name), { finished: !kept && made.has(f.name) });
     }
     this.#events.emit({ type: 'models' });
   }
@@ -237,7 +240,12 @@ export class ModelService {
   #wake(): void {
     this.#again = true;
     this.#work ??= this.#run()
-      .catch((e) => console.error('downloading failed:', e.message))
+      .catch((e) => {
+        console.error('downloading failed:', e.message);
+        setTimeout(() => {
+          if (!this.#closed) this.#wake();
+        }, AGAIN_MS).unref();
+      })
       .finally(() => {
         this.#work = null;
         if (this.#again && !this.#closed) this.#wake();
@@ -247,6 +255,11 @@ export class ModelService {
   async #run(): Promise<void> {
     while (!this.#closed) {
       this.#again = false;
+      // Nothing is being loaded here, so these were interrupted by a restart or a database that was away.
+      await this.#db
+        .update(downloads)
+        .set({ state: 'queued' })
+        .where(inArray(downloads.state, ['running', 'checking']));
       const [next] = await this.#db
         .select()
         .from(downloads)
@@ -259,9 +272,10 @@ export class ModelService {
       const done = new Promise<void>((resolve) => {
         release = resolve;
       });
-      this.#current = { id: next.id, abort, done };
+      const made = new Set<string>();
+      this.#current = { id: next.id, abort, done, made };
       try {
-        await this.#load(next, abort.signal);
+        await this.#load(next, abort.signal, made);
       } finally {
         this.#current = null;
         release();
@@ -269,7 +283,7 @@ export class ModelService {
     }
   }
 
-  async #load(row: Row, signal: AbortSignal): Promise<void> {
+  async #load(row: Row, signal: AbortSignal, made: Set<string>): Promise<void> {
     let state = 'running' as DownloadState;
     const received = row.files.map(() => 0);
     const sum = () => received.reduce((a, b) => a + b, 0);
@@ -298,15 +312,23 @@ export class ModelService {
     };
     const enter = async (next: DownloadState) => {
       state = next;
-      await this.#db.update(downloads).set({ state }).where(eq(downloads.id, row.id));
+      const still = await this.#db
+        .update(downloads)
+        .set({ state })
+        .where(eq(downloads.id, row.id))
+        .returning({ id: downloads.id });
       tell(true);
+      return still.length > 0;
     };
 
     try {
-      await enter('running');
+      // Cancelled between being picked and now.
+      if (!(await enter('running'))) return;
       const token = await this.#token();
       for (const [i, file] of row.files.entries()) {
-        await this.#store.fetch(pathOf(row, file.name), file, {
+        const path = pathOf(row, file.name);
+        const there = await this.#store.exists(path);
+        await this.#store.fetch(path, file, {
           signal,
           token,
           onBytes: (n) => {
@@ -315,6 +337,13 @@ export class ModelService {
           },
           onChecking: () => void enter('checking').catch(() => {}),
         });
+        if (!there) {
+          made.add(file.name);
+          await this.#db
+            .update(downloads)
+            .set({ made: [...new Set([...row.made, ...made])] })
+            .where(eq(downloads.id, row.id));
+        }
         if (state === 'checking') await enter('running');
       }
       const path = pathOf(row, groupFiles(row.files.map((f) => ({ path: f.name })))[0]?.path ?? '');
@@ -347,6 +376,6 @@ export class ModelService {
   }
 }
 
-function view({ files, ...row }: Row) {
+function view({ files, made: _made, ...row }: Row) {
   return { ...row, parts: files.length, source: withoutQuery(files[0]?.url ?? '') };
 }

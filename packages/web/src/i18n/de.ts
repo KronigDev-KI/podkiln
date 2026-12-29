@@ -17,6 +17,7 @@ export const de: Messages = {
     source_forbidden:
       'Die Quelle verweigert den Zugriff. Prüfe die Adresse. Geschützte Modelle brauchen ein Token in den Einstellungen.',
     source_not_found: 'Unter dieser Adresse gibt es nichts.',
+    source_changed: 'Die Datei an der Quelle hat sich geändert. Entferne diesen Download und füge ihn neu hinzu.',
     checksum_mismatch: 'Die Datei kam beschädigt an. Versuche es erneut.',
     unauthorized: 'Bitte melde dich neu an.',
     invalid_credentials: 'Das Passwort ist falsch.',
@@ -379,7 +380,8 @@ export const de: Messages = {
     image: 'Ergänze einen Tag oder Digest, zum Beispiel :1.2',
     slug: 'Nur Kleinbuchstaben, Ziffern und Bindestriche, nicht am Rand.',
     env: 'Jede Variable braucht einen eigenen Namen aus Buchstaben, Ziffern und Unterstrichen.',
-    secretMoved: 'Gib den Wert neu ein. Er war unter einem anderen Namen gespeichert.',
+    secretEmpty: 'Gib einen Wert ein oder entferne die Zeile, damit der Wert des Templates gilt.',
+    secretMoved: 'Gib den Wert neu ein. Der gespeicherte lässt sich nicht übernehmen.',
     path: 'Das muss mit / beginnen.',
     url: 'Das muss eine vollständige Adresse mit http oder https sein.',
     summary: 'Einige Werte brauchen noch deine Aufmerksamkeit.',

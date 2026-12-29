@@ -180,9 +180,14 @@ test('a session that ends while a form is open costs nothing that was typed', as
   await page.goto('/templates/new');
   await page.getByLabel(t.common.name, { exact: true }).first().fill('Half finished');
   await page.context().clearCookies();
+  await expect(page.getByLabel(t.auth.password)).toBeVisible();
+  // Nothing of the inside opens on top of the login.
+  await page.keyboard.press('Control+k');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.getByLabel(t.auth.password).fill(PASSWORD);
   await page.getByRole('button', { name: t.auth.signIn }).click();
   await expect(page.getByLabel(t.common.name, { exact: true }).first()).toHaveValue('Half finished');
+  await expect(page).toHaveTitle(`${t.templates.new} · Podkiln`);
 });
 
 test('a server that is away for a moment does not take the form with it', async ({ page, t }) => {

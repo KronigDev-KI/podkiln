@@ -169,10 +169,11 @@ function Questions() {
   ));
 }
 
-export function Shell({ children }: { children: ReactNode }) {
+export function Shell({ active, children }: { active: boolean; children: ReactNode }) {
   const { t } = useI18n();
   const { live, palette, setPalette, ask, selected, select } = useAppState();
   useEffect(() => {
+    if (!active) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
         e.preventDefault();
@@ -183,7 +184,7 @@ export function Shell({ children }: { children: ReactNode }) {
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [ask, palette, setPalette, select]);
+  }, [active, ask, palette, setPalette, select]);
   return (
     <>
       <div className="shell">

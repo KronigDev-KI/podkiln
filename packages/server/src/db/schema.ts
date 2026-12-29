@@ -101,6 +101,8 @@ export const downloads = pgTable('downloads', {
   name: text().notNull(),
   folder: text().notNull(),
   files: jsonb().$type<RemoteFile[]>().notNull(),
+  /** Names of the files this download has completed. */
+  made: jsonb().$type<string[]>().notNull().default([]),
   state: downloadState().notNull().default('queued'),
   error: text(),
   receivedBytes: bigint('received_bytes', { mode: 'number' }).notNull().default(0),

@@ -249,3 +249,72 @@ test('an empty or missing folder is no error', async () => {
   expect(await store().scan()).toEqual([]);
   expect((await store().space()).totalBytes).toBeGreaterThan(0);
 });
+
+test('a file that is not the announced one is refused after one look, not loaded forever', async () => {
+  answer = file();
+  await expect(get({ sizeBytes: BODY.length + 5 })).rejects.toMatchObject({ code: 'source_changed' });
+  await expect(get({ sizeBytes: BODY.length - 5 })).rejects.toMatchObject({ code: 'source_changed' });
+  expect(seen).toHaveLength(2);
+  expect(await left()).toEqual([]);
+});
+
+test('loading the same bytes again is no progress', async () => {
+  // Says nothing about its size and always breaks off at the same place.
+  answer = (_req, res) => {
+    res.writeHead(200);
+    res.write(BODY.subarray(0, 1000), () => setTimeout(() => res.destroy(), 5));
+  };
+  await expect(get({ sizeBytes: BODY.length })).rejects.toMatchObject({ code: 'source_unreachable' });
+  expect(seen.length).toBeLessThan(10);
+});
+
+test('a server that ignores the mark cannot mix two versions', async () => {
+  answer = file({ cut: 100_000, hang: true });
+  await expect(get({}, { signal: AbortSignal.timeout(300) })).rejects.toThrow();
+  const other = randomBytes(BODY.length);
+  answer = (req, res) => {
+    delete req.headers['if-range'];
+    file({ tag: '"two"', body: other })(req, res);
+  };
+  await get();
+  expect((await saved()).equals(other)).toBe(true);
+});
+
+test('stops before the disk is full, also when the size was not known before', async () => {
+  answer = file();
+  const full = store({ spareBytes: Number.MAX_SAFE_INTEGER });
+  const wanted = { url: `${base}/a.gguf`, name: 'a.gguf', sizeBytes: null, sha256: null };
+  await expect(full.fetch('text/a.gguf', wanted, { signal: AbortSignal.timeout(5000) })).rejects.toMatchObject({
+    code: 'disk_full',
+  });
+});
+
+test('a planted link is replaced, not followed', async (t) => {
+  const victim = join(dir, 'victim');
+  await mkdir(join(dir, 'models/text'), { recursive: true });
+  await writeFile(victim, 'precious');
+  try {
+    await symlink(victim, join(dir, 'models/text/a.gguf.part'), 'file');
+    await symlink(victim, join(dir, 'models/text/a.gguf.part.tag'), 'file');
+  } catch {
+    return t.skip(); // Windows needs a special right for this
+  }
+  answer = file();
+  await get();
+  expect(await readFile(victim, 'utf8')).toBe('precious');
+  expect((await saved()).equals(BODY)).toBe(true);
+});
+
+test('hub addresses with odd signs', async () => {
+  answer = (_req, res) => res.end('[]');
+  await store().inspect(`${base}/a/b/blob/main/50%.gguf`);
+  expect(seen[0]?.url).toContain('/tree/main?');
+  await store().inspect(`${base}/a/b/blob/refs%2Fpr%2F1/x.gguf`);
+  expect(seen[1]?.url).toContain('/tree/refs%2Fpr%2F1?');
+});
+
+test('a folder that cannot be read is an error, a missing one is empty', async () => {
+  expect(await store().scan()).toEqual([]);
+  await writeFile(join(dir, 'models'), 'not a folder');
+  await expect(store().scan()).rejects.toThrow();
+});

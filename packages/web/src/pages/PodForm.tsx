@@ -76,7 +76,7 @@ function PodForm({
   const { select } = useAppState();
   const [name, setName] = useState(pod?.name ?? '');
   const [templateId, setTemplateId] = useState(pod?.templateId ?? search.get('template') ?? templates[0]?.id ?? '');
-  const [env, setEnv] = useState(() => (pod?.env ?? []).map(envRow));
+  const [env, setEnv] = useState(() => (pod?.env ?? []).map((e) => envRow(e)));
   const [configChanged, setConfigChanged] = useState(false);
   const [models, setModels] = useState(() => (pod?.models ?? []).map((m) => ({ modelId: m.id, role: m.role })));
   const [manual, setManual] = useState(pod ? pod.manualMB !== null : false);
@@ -124,13 +124,8 @@ function PodForm({
         toast.info(t.common.saved);
         select(pod.id);
       } else {
-        const made = await api.post<Pod>('/admin/pods', checked.data);
-        if (app) {
-          const { name, slug, policy, wakeOnRequest, defaultPodId } = app;
-          const podIds = [...app.podIds, made.id];
-          const spec = { name, slug, policy, wakeOnRequest, podIds, defaultPodId: defaultPodId ?? made.id };
-          await api.put(`/admin/apps/${app.id}`, spec);
-        } else select(made.id);
+        const made = await api.post<Pod>('/admin/pods', { ...checked.data, ...(app && { appId: app.id }) });
+        if (!app) select(made.id);
       }
       await refresh(client, ['pods', 'host', 'apps', 'audit', 'models']);
       navigate(app ? '/apps' : '/pods');
@@ -223,7 +218,7 @@ function PodForm({
                   disabled={running}
                   aria-label={`${t.podForm.override} ${e.name}`}
                   onClick={() => {
-                    setEnv([...env, envRow({ name: e.name, kind: e.kind, value: e.value ?? '' })]);
+                    setEnv([...env, envRow({ name: e.name, kind: e.kind, value: e.value ?? '' }, e.set)]);
                     setConfigChanged(true);
                   }}
                 >

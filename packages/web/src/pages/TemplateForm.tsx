@@ -68,7 +68,7 @@ function TemplateForm({ template }: { template: Template | undefined }) {
   const [health, setHealth] = useState(spec?.healthPath ?? '');
   const [timeout, setTimeoutSec] = useState<number | null>(spec?.startTimeoutSec ?? 600);
   const [grace, setGrace] = useState<number | null>(spec?.graceSec ?? 15);
-  const [env, setEnv] = useState(() => (spec?.env ?? []).map(envRow));
+  const [env, setEnv] = useState(() => (spec?.env ?? []).map((e) => envRow(e)));
   const ports = useRows<{ container: number | null; web: boolean }>(spec?.ports ?? [{ container: null, web: true }]);
   const volumes = useRows(spec?.volumes ?? []);
   const command = useRows((spec?.command ?? []).map((text) => ({ text })));

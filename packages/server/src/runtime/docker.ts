@@ -128,19 +128,18 @@ export class DockerRuntime implements Runtime {
   async start(pod: ResolvedPod): Promise<{ containerId: string; address: string }> {
     await this.stop(pod.id, 0);
     await Promise.all(pod.volumes.map((v) => makeFolder(v.host)));
-    const container = await this.#within(
-      this.#docker.createContainer({
-        name: hostname(pod.id),
-        Hostname: hostname(pod.id),
-        Image: pod.image,
-        ...(pod.command && { Cmd: pod.command }),
-        Env: Object.entries(pod.env).map(([k, v]) => `${k}=${v}`),
-        Labels: { [LABEL]: pod.id, [PORT_LABEL]: String(pod.containerPort) },
-        HostConfig: this.hostConfig(pod),
-      }),
-      2 * this.#limitMs,
-    );
-    await this.#within(container.start(), 4 * this.#limitMs);
+    const made = this.#docker.createContainer({
+      name: hostname(pod.id),
+      Hostname: hostname(pod.id),
+      Image: pod.image,
+      ...(pod.command && { Cmd: pod.command }),
+      Env: Object.entries(pod.env).map(([k, v]) => `${k}=${v}`),
+      Labels: { [LABEL]: pod.id, [PORT_LABEL]: String(pod.containerPort) },
+      HostConfig: this.hostConfig(pod),
+    });
+    // If one of them succeeds after we gave up, nobody would know about the container and its memory.
+    const container = await this.#within(made, 2 * this.#limitMs, (late) => this.#drop(late));
+    await this.#within(container.start(), 4 * this.#limitMs, () => this.#drop(container));
     return { containerId: container.id, address: `http://${hostname(pod.id)}:${pod.containerPort}` };
   }
 
@@ -221,14 +220,22 @@ export class DockerRuntime implements Runtime {
     this.#events?.destroy();
   }
 
+  async #drop(container: Docker.Container): Promise<void> {
+    this.#removing.add(container.id);
+    await container.remove({ force: true, v: true });
+  }
+
   #find(podId: string) {
     return this.#within(this.#docker.listContainers({ all: true, filters: { label: [`${LABEL}=${podId}`] } }));
   }
 
   /** A Docker that hangs must not hang Podkiln with it. */
-  async #within<T>(work: Promise<T>, ms = this.#limitMs): Promise<T> {
+  async #within<T>(work: Promise<T>, ms = this.#limitMs, late?: (value: T) => unknown): Promise<T> {
     const { promise, reject } = Promise.withResolvers<never>();
-    const timer = setTimeout(() => reject(new Error(`Docker did not answer within ${Math.round(ms / 1000)} s`)), ms);
+    const timer = setTimeout(() => {
+      reject(new Error(`Docker did not answer within ${Math.round(ms / 1000)} s`));
+      if (late) work.then(late).catch(() => {});
+    }, ms);
     try {
       return await Promise.race([work, promise]);
     } finally {
@@ -237,9 +244,11 @@ export class DockerRuntime implements Runtime {
   }
 
   async #listen(): Promise<void> {
-    const stream = (await this.#docker.getEvents({
-      filters: { type: ['container'], event: ['die'], label: [LABEL] },
-    })) as Readable;
+    const stream = (await this.#within(
+      this.#docker.getEvents({ filters: { type: ['container'], event: ['die'], label: [LABEL] } }),
+      this.#limitMs,
+      (late) => (late as Readable).destroy(),
+    )) as Readable;
     this.#events = stream;
     let rest = '';
     stream.setEncoding('utf8');

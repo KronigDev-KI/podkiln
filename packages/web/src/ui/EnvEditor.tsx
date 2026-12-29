@@ -8,12 +8,15 @@ export type EnvRow = MaskedEnvVar & {
   key: string;
   /** The name under which the server keeps a secret value for this row. */
   kept: string | null;
+  /** The secret of the template this row stands in for. */
+  instead: string | null;
 };
 let next = 0;
-export const envRow = (e: MaskedEnvVar): EnvRow => ({
+export const envRow = (e: MaskedEnvVar, instead = false): EnvRow => ({
   ...e,
   key: `env-${next++}`,
   kept: e.kind === 'secret' && e.set ? e.name : null,
+  instead: instead && e.kind === 'secret' ? e.name : null,
 });
 const isKept = (r: EnvRow) => r.kind === 'secret' && r.kept !== null && r.name === r.kept;
 
@@ -30,7 +33,8 @@ export function envProblems(rows: EnvRow[], t: Messages): Record<string, string>
   for (const r of rows) {
     if (!EnvVar.safeParse({ name: r.name, kind: r.kind }).success || seen.has(r.name)) problems[r.key] = t.invalid.env;
     // The server knows the value only under its old name, and nobody else knows it at all.
-    else if (r.kind === 'secret' && r.kept !== null && !isKept(r) && !r.value) problems[r.key] = t.invalid.secretMoved;
+    else if (r.kept !== null && !isKept(r) && !r.value) problems[r.key] = t.invalid.secretMoved;
+    else if (r.instead === r.name && !r.value) problems[r.key] = t.invalid.secretEmpty;
     seen.add(r.name);
   }
   return problems;

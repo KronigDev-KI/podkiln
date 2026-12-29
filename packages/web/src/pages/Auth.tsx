@@ -6,7 +6,12 @@ import { LanguageSwitch, Logo } from '../ui/Shell.tsx';
 
 export function Gate({ title, lead, children }: { title: string; lead?: string; children: ReactNode }) {
   useEffect(() => {
+    const before = document.title;
     document.title = `${title} · Podkiln`;
+    // The page behind it is still there after signing in again.
+    return () => {
+      document.title = before;
+    };
   }, [title]);
   return (
     <div className="gate">

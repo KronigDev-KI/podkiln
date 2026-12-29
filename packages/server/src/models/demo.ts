@@ -63,8 +63,9 @@ export class DemoStore implements ModelStore {
     this.#files.set(path, size);
   }
 
-  async discard(path: string): Promise<void> {
+  async discard(path: string, { finished = false } = {}): Promise<void> {
     this.#parts.delete(path);
+    if (finished) this.#files.delete(path);
   }
   async exists(path: string): Promise<boolean> {
     return this.#files.has(path);

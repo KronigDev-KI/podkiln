@@ -1,0 +1,25 @@
+# HTTPS for the dashboard, the API and the pod ports. See docs/https.md.
+#   docker compose -f docker-compose.yml -f compose.https.yml up -d --build
+services:
+  podkiln:
+    # Only reachable through Caddy.
+    ports: !reset []
+
+  caddy:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    depends_on: { podkiln: { condition: service_healthy } }
+    command: sh /start.sh
+    environment:
+      PODKILN_HOST: ${PODKILN_HOST:?set PODKILN_HOST in .env to the name or address you open in the browser}
+      PODKILN_POD_PORTS: ${PODKILN_POD_PORTS:-7100-7149}
+    ports:
+      - ${PODKILN_BIND:-0.0.0.0}:${PODKILN_HTTPS_PORT:-443}:443
+      - ${PODKILN_BIND:-0.0.0.0}:${PODKILN_POD_PORTS:-7100-7149}:${PODKILN_POD_PORTS:-7100-7149}
+    volumes:
+      - ./https/start.sh:/start.sh:ro
+      - caddy:/data
+    networks: [internal, default]
+
+volumes:
+  caddy:

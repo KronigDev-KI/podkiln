@@ -12,7 +12,7 @@ import {
 } from '@podkiln/shared';
 import { asc, eq, isNotNull, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
-import { models, podModels, pods } from '../db/schema.ts';
+import { appPods, apps, models, podModels, pods } from '../db/schema.ts';
 import { needMB } from '../planner/memory.ts';
 import { checkMount } from '../runtime/mounts.ts';
 import type { ResolvedPod } from '../runtime/types.ts';
@@ -73,7 +73,7 @@ export class PodService {
     const template = (await this.#templates.row(spec.templateId)).spec as TemplateSpec;
     const list = await this.#loadModels(spec.models);
     const stored: Stored = { template, env: sealEnv(spec.env, [], this.#key) };
-    const { env: _env, models: _models, ...columns } = spec;
+    const { env: _env, models: _models, appId, ...columns } = spec;
     const id = await this.#db.transaction(async (tx) => {
       // One at a time, or two pods could pick the same port.
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext('podkiln.ports'))`);
@@ -84,6 +84,18 @@ export class PodService {
         .returning({ id: pods.id });
       const podId = row?.id ?? '';
       if (list.length) await tx.insert(podModels).values(list.map((m) => ({ podId, modelId: m.id, role: m.role })));
+      if (appId) {
+        const [app] = await tx
+          .update(apps)
+          .set({
+            defaultPodId: sql`coalesce(${apps.defaultPodId}, ${podId})`,
+            activePodId: sql`coalesce(${apps.activePodId}, ${podId})`,
+          })
+          .where(eq(apps.id, appId))
+          .returning({ id: apps.id });
+        if (!app) throw new PodkilnError('app_not_found', 'No such app', { id: appId });
+        await tx.insert(appPods).values({ appId, podId });
+      }
       return podId;
     });
     return this.get(id);
@@ -158,20 +170,26 @@ export class PodService {
     await this.#db.update(pods).set({ measuredPeakMB: mb }).where(eq(pods.id, id));
   }
 
-  async resolve(id: string): Promise<ResolvedPod> {
+  /** With `running`, the pod has its models in memory already and does not need the files. */
+  async resolve(id: string, { running = false } = {}): Promise<ResolvedPod> {
     const row = await this.row(id);
     const { template, env } = row.spec as Stored;
     const list = await this.#models(id);
     const lost = list.find((m) => m.missing);
-    if (lost) throw new PodkilnError('model_not_found', `The file of "${lost.name}" is gone`, { id: lost.id });
+    if (lost && !running)
+      throw new PodkilnError('model_not_found', `The file of "${lost.name}" is gone`, { id: lost.id });
     const modelsAt = template.volumes.find((v) => v.host === 'models')?.container ?? '/models';
     const vars: Vars = { 'pod.name': row.name };
     for (const m of list) {
       vars[`model.${m.role}.name`] = m.name;
       vars[`model.${m.role}.path`] = `${modelsAt.replace(/\/$/, '')}/${m.path}`;
     }
-    const own = new Set(env.map((e) => e.name));
-    const merged = openEnv([...template.env.filter((e) => !own.has(e.name)), ...env], this.#key);
+    // An own secret without a value must not hide the one of the template.
+    const given = env.filter(
+      (e) => e.kind !== 'secret' || e.value !== undefined || !template.env.some((x) => x.name === e.name),
+    );
+    const own = new Set(given.map((e) => e.name));
+    const merged = openEnv([...template.env.filter((e) => !own.has(e.name)), ...given], this.#key);
     return {
       id,
       name: row.name,

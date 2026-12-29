@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { FolderSearch, Plus, Trash2, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useI18n } from '../i18n/index.tsx';
 import { api } from '../lib/api.ts';
 import { refresh, useModels } from '../lib/data.ts';
@@ -21,6 +21,14 @@ export function Models() {
   const [scanning, setScanning] = useState(false);
   const [gone, setGone] = useState<Model | null>(null);
   const { data } = models;
+
+  // Files copied in by hand appear without a click. If this fails, the list is still right as far as it goes.
+  useEffect(() => {
+    api
+      .post<ModelOverview>('/admin/models/scan')
+      .then((seen) => client.setQueryData(['models'], seen))
+      .catch(() => {});
+  }, [client]);
 
   const scan = async () => {
     setScanning(true);

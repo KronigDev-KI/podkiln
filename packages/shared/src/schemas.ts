@@ -94,6 +94,8 @@ export const PodSpec = z.strictObject({
   idleLimitSec: IdleLimit.default(600),
   idleStopSec: IdleStop.default(null),
   manualMB: ManualMB.default(null),
+  /** Adds the new pod to the list of this app. */
+  appId: z.uuid().optional(),
 });
 export type PodSpec = z.infer<typeof PodSpec>;
 

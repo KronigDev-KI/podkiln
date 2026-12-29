@@ -40,9 +40,9 @@ export function parseHubAddress(address: string, hub: string): Place | null {
       !(hub === 'https://huggingface.co' && /^(www\.)?(hf\.co|huggingface\.co)$/.test(url.host))
     )
       return null;
-    path = decodeURIComponent(url.pathname).replace(/^\/|\/$/g, '');
+    path = url.pathname.replace(/^\/|\/$/g, '');
   }
-  const [owner, name, kind, revision, ...rest] = path.split('/');
+  const [owner, name, kind, revision, ...rest] = path.split('/').map(decode);
   if (!owner || !name || ['datasets', 'spaces', 'api'].includes(owner)) throw refuse('This is not a model repository');
   if (kind && !['tree', 'blob', 'resolve'].includes(kind)) throw refuse('This is not a page with model files');
   return { repo: `${owner}/${name}`, revision: revision ?? 'main', path: rest.join('/') };

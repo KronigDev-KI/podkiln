@@ -3,6 +3,7 @@ import { type QueryClient, useInfiniteQuery, useQuery, useQueryClient } from '@t
 import { useEffect, useMemo, useState } from 'react';
 import { api } from './api.ts';
 import { podColors } from './palette.ts';
+import { type Progress, withProgress } from './progress.ts';
 import type {
   ApiKey,
   App,
@@ -22,8 +23,20 @@ export const usePods = () => useQuery({ queryKey: ['pods'], queryFn: () => api.g
 export const useApps = () => useQuery({ queryKey: ['apps'], queryFn: () => api.get<App[]>('/admin/apps') });
 export const useTemplates = () =>
   useQuery({ queryKey: ['templates'], queryFn: () => api.get<Template[]>('/admin/templates') });
-export const useModels = () =>
-  useQuery({ queryKey: ['models'], queryFn: () => api.get<ModelOverview>('/admin/models') });
+/** Kept only by events, never asked for. */
+const TOLD = { enabled: false, staleTime: Number.POSITIVE_INFINITY };
+
+export function useModels() {
+  const query = useQuery({ queryKey: ['models'], queryFn: () => api.get<ModelOverview>('/admin/models') });
+  const { data, dataUpdatedAt } = query;
+  // On its own: writing it into the list would make an outdated list look fresh.
+  const { data: progress } = useQuery<Progress>({ queryKey: ['progress'], queryFn: () => ({}), ...TOLD });
+  const merged = useMemo(
+    () => (data && progress ? withProgress(data, dataUpdatedAt, progress) : data),
+    [data, dataUpdatedAt, progress],
+  );
+  return { data: merged, error: query.error, isPending: query.isPending, refetch: query.refetch };
+}
 export const useSettings = () =>
   useQuery({ queryKey: ['settings'], queryFn: () => api.get<Settings>('/admin/settings') });
 export const useKeys = () => useQuery({ queryKey: ['keys'], queryFn: () => api.get<ApiKey[]>('/admin/keys') });
@@ -36,16 +49,17 @@ type Fresh = { sample: Sample; at: number };
  * restart its interval each time, and it would never ask again.
  */
 export function useHost() {
+  const client = useQueryClient();
   const { data, dataUpdatedAt, error, isPending, refetch } = useQuery({
     queryKey: ['host'],
     queryFn: () => api.get<Host>('/admin/host'),
-    refetchInterval: 3000,
+    // After signing in everything is loaded anew, which also starts this again.
+    refetchInterval: () => client.getQueryData<{ signedIn: boolean }>(['status'])?.signedIn !== false && 3000,
   });
   const { data: fresh } = useQuery<Fresh | null>({
     queryKey: ['sample'],
     queryFn: () => null,
-    enabled: false,
-    staleTime: Number.POSITIVE_INFINITY,
+    ...TOLD,
   });
   const merged = useMemo(
     () => (data && fresh && fresh.at > dataUpdatedAt ? { ...data, sample: fresh.sample } : data),
@@ -169,11 +183,7 @@ export function useLiveEvents(onPull: (podId: string, percent: number | null) =>
           void refresh(client, ['models', 'pods']);
         } else if (event.type === 'download') {
           const { downloadId, type: _, ...now } = event;
-          client.setQueryData<ModelOverview>(
-            ['models'],
-            (old) =>
-              old && { ...old, downloads: old.downloads.map((d) => (d.id === downloadId ? { ...d, ...now } : d)) },
-          );
+          client.setQueryData<Progress>(['progress'], (old) => ({ ...old, [downloadId]: { ...now, at: Date.now() } }));
         } else {
           if (event.type === 'pod' && event.state !== 'queued') onPull(event.podId, null);
           void refresh(client);

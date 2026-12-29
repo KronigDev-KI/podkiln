@@ -1,0 +1,1 @@
+ALTER TABLE "downloads" ADD COLUMN "made" jsonb DEFAULT '[]'::jsonb NOT NULL;

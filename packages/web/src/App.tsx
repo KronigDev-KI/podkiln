@@ -39,6 +39,7 @@ export function App() {
   useEffect(
     () =>
       whenSignedOut(() => {
+        if (client.getQueryData<Status>(['status'])?.signedIn === false) return;
         // Dialogs live outside of the page and would cover the login.
         document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         client.setQueryData<Status>(['status'], (old) => old && { ...old, signedIn: false });
@@ -65,16 +66,16 @@ export function App() {
       {!signedIn && <Login onDone={done} />}
       {/* Kept while signed out, so a half filled form survives. */}
       <div className="inside" hidden={!signedIn}>
-        <Inside />
+        <Inside active={signedIn} />
       </div>
     </>
   );
 }
 
-function Inside() {
+function Inside({ active }: { active: boolean }) {
   return (
     <AppState>
-      <Shell>
+      <Shell active={active}>
         <Switch>
           <Route path="/" component={Overview} />
           <Route path="/apps" component={Apps} />

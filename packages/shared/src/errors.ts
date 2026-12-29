@@ -35,6 +35,7 @@ export const ERROR_STATUS = {
   source_forbidden: 502,
   source_not_found: 502,
   checksum_mismatch: 502,
+  source_changed: 502,
   gpu_not_found: 503,
   memory_busy: 503,
   awaiting_confirmation: 503,

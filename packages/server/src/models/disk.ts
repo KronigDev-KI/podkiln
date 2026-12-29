@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
-import { mkdir, open, readdir, readFile, rename, rm, stat, statfs, writeFile } from 'node:fs/promises';
+import { constants, createReadStream } from 'node:fs';
+import { lstat, mkdir, open, readdir, readFile, rename, rm, stat, statfs, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
@@ -14,9 +14,14 @@ import {
 } from '@podkiln/shared';
 import { checkMount } from '../runtime/mounts.ts';
 import { checkAnswer, inspectDirect, inspectHub, parseHubAddress } from './hub.ts';
-import type { FetchOptions, FoundModel, ModelStore } from './types.ts';
+import { type FetchOptions, type FoundModel, type ModelStore, SPARE_BYTES } from './types.ts';
 
-type Options = { hub: string; retryMs: number; stallMs: number; tries: number };
+type Options = { hub: string; retryMs: number; stallMs: number; tries: number; spareBytes: number };
+
+/** Free space is looked at again after this much, for files that do not say how large they are. */
+const LOOK_BYTES = 128 * 1024 ** 2;
+/** Windows does not know it. */
+const NO_LINK = constants.O_NOFOLLOW ?? 0;
 
 const sizeOf = async (path: string): Promise<number | null> => {
   try {
@@ -34,7 +39,14 @@ export class DiskStore implements ModelStore {
 
   constructor(root: string, options: Partial<Options> = {}) {
     this.#root = root;
-    this.#o = { hub: 'https://huggingface.co', retryMs: 2000, stallMs: 60_000, tries: 6, ...options };
+    this.#o = {
+      hub: 'https://huggingface.co',
+      retryMs: 2000,
+      stallMs: 60_000,
+      tries: 6,
+      spareBytes: SPARE_BYTES,
+      ...options,
+    };
   }
 
   async inspect(address: string, token?: string | null) {
@@ -48,9 +60,12 @@ export class DiskStore implements ModelStore {
     if (there !== null) return onBytes?.(there);
     const part = `${target}.part`;
     await folder(dirname(target));
-    // A dropped connection is normal with files this large. Only attempts without any progress count.
+    // Pods may write into this folder. A link they put here would lead our writing elsewhere.
+    for (const file of [part, `${part}.tag`])
+      if ((await lstat(file).catch(() => null))?.isFile() === false) await rm(file, { recursive: true });
+    // A dropped connection is normal with files this large. Only attempts that get no further than ever before count.
+    let best = (await sizeOf(part)) ?? 0;
     for (let failed = 0; ; ) {
-      const before = (await sizeOf(part)) ?? 0;
       try {
         await this.#attempt(part, file, { signal, ...(token && { token }), ...(onBytes && { onBytes }) });
         break;
@@ -59,7 +74,9 @@ export class DiskStore implements ModelStore {
         const { code } = e as NodeJS.ErrnoException;
         if (code === 'ENOSPC' || code === 'EDQUOT') throw new PodkilnError('disk_full', 'The disk is full');
         if (e instanceof PodkilnError && e.code !== 'source_unreachable') throw e;
-        failed = ((await sizeOf(part)) ?? 0) > before ? 0 : failed + 1;
+        const have = (await sizeOf(part)) ?? 0;
+        failed = have > best ? 0 : failed + 1;
+        best = Math.max(best, have);
         if (failed >= this.#o.tries) {
           if (e instanceof PodkilnError) throw e;
           throw new PodkilnError('source_unreachable', `The download broke off: ${(e as Error).message}`);
@@ -108,18 +125,39 @@ export class DiskStore implements ModelStore {
         void res.body?.cancel().catch(() => {});
         throw new PodkilnError('not_a_model', 'The address leads to a web page, not to a file');
       }
+      if (res.status === 206 && tag && strongTag(res) && strongTag(res) !== tag) {
+        await rm(part, { force: true });
+        throw new Error('the file was replaced');
+      }
       if (res.status !== 206 || !res.headers.get('content-range')?.startsWith(`bytes ${have}-`)) have = 0;
-      const length = Number(res.headers.get('content-length')) || null;
-      const total = file.sizeBytes ?? (length === null ? null : have + length);
-      await writeFile(`${part}.tag`, strongTag(res));
+      const length = res.headers.has('content-encoding') ? null : Number(res.headers.get('content-length')) || null;
+      const whole = length === null ? null : have + length;
+      if (file.sizeBytes !== null && whole !== null && whole !== file.sizeBytes) {
+        await rm(part, { force: true });
+        await rm(`${part}.tag`, { force: true });
+        throw new PodkilnError('source_changed', 'The file is not the one that was announced');
+      }
+      const total = file.sizeBytes ?? whole;
+      await this.#checkSpace(total === null ? 0 : total - have);
+      let looked = have;
+      const { O_WRONLY, O_CREAT, O_TRUNC } = constants;
+      await writeFile(`${part}.tag`, strongTag(res), { flag: O_WRONLY | O_CREAT | O_TRUNC | NO_LINK });
 
-      const out = await open(part, have > 0 ? 'r+' : 'w');
+      const out = await open(part, O_WRONLY | O_CREAT | NO_LINK | (have > 0 ? 0 : O_TRUNC));
       try {
         for await (const chunk of res.body ?? []) {
           clearTimeout(timer);
           timer = setTimeout(() => stall.abort(new Error('no data')), this.#o.stallMs);
-          await out.write(chunk, 0, chunk.length, have);
-          have += chunk.length;
+          // A nearly full disk may take only a part.
+          for (let done = 0; done < chunk.length; ) {
+            const { bytesWritten } = await out.write(chunk, done, chunk.length - done, have);
+            done += bytesWritten;
+            have += bytesWritten;
+          }
+          if (have - looked >= LOOK_BYTES) {
+            looked = have;
+            await this.#checkSpace(0);
+          }
           onBytes?.(have);
         }
         await out.sync();
@@ -136,8 +174,15 @@ export class DiskStore implements ModelStore {
     }
   }
 
-  async discard(path: string): Promise<void> {
+  async #checkSpace(needed: number): Promise<void> {
+    const { freeBytes } = await this.space();
+    if (needed + this.#o.spareBytes > freeBytes)
+      throw new PodkilnError('disk_full', 'There is not enough free disk space', { needed, freeBytes });
+  }
+
+  async discard(path: string, { finished = false } = {}): Promise<void> {
     const target = await this.#at(path);
+    if (finished) await rm(target, { force: true });
     await rm(`${target}.part`, { force: true });
     await rm(`${target}.part.tag`, { force: true });
   }
@@ -149,7 +194,11 @@ export class DiskStore implements ModelStore {
   async scan(): Promise<FoundModel[]> {
     const files: { path: string; sizeBytes: number }[] = [];
     const walk = async (at: string) => {
-      const entries = await readdir(join(this.#root, at), { withFileTypes: true }).catch(() => []);
+      const entries = await readdir(join(this.#root, at), { withFileTypes: true }).catch((e: NodeJS.ErrnoException) => {
+        // Without this, a folder nobody may read would look as if all models were deleted.
+        if (e.code === 'ENOENT') return [];
+        throw e;
+      });
       for (const e of entries) {
         // Names we could not pass on to a pod safely are skipped, linked folders too.
         if (!isSafePiece(e.name)) continue;

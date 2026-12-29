@@ -132,7 +132,7 @@ export class Coordinator {
       }
       let pod: ResolvedPod;
       try {
-        pod = await pods.resolve(row.id);
+        pod = await pods.resolve(row.id, { running: true });
       } catch (e) {
         // One broken pod must not keep the others from running. It is stopped, or it would hold memory unseen.
         console.error(`"${row.name}" cannot be taken over:`, asPodkilnError(e).message);
@@ -198,6 +198,10 @@ export class Coordinator {
           (r) => r.origin === 'manual' && r.podId === row.id && r.appId === (app?.id ?? null),
         );
         if (same) {
+          if (app) {
+            same.choice = ++this.#choices;
+            this.#chosen.set(app.id, same.choice);
+          }
           await this.#evaluate(same);
           return this.#open.has(same.id) ? view(same) : this.get(same.id);
         }
@@ -424,6 +428,8 @@ export class Coordinator {
     const busy = await this.#busyPods();
     let problem: unknown = null;
     for (const r of undecided) {
+      // One of the others may have replaced it a moment ago.
+      if (!this.#open.has(r.id)) continue;
       // One request that cannot be looked at must not hold up the others.
       try {
         const expired = r.expiresAt !== null && r.expiresAt.getTime() <= this.#d.now();
@@ -441,7 +447,10 @@ export class Coordinator {
   async #evaluate(r: OpenRequest, knownBusy?: Set<string>): Promise<void> {
     const { pods, apps, settings, probe, activity } = this.#d;
     const current = this.#live.get(r.podId);
-    if (current?.state === 'ready' || current?.state === 'starting') await this.#select(r);
+    if (current?.state === 'ready' || current?.state === 'starting') {
+      await this.#select(r);
+      await this.#replaceOlder(r);
+    }
     if (current?.state === 'ready') return this.#settle(r, 'ready', null);
     if (current?.state === 'starting') return this.#update(r, { state: 'starting', proposal: [], blockers: [] });
     if (current) return; // still stopping; the next look decides
@@ -538,25 +547,44 @@ export class Coordinator {
     if (stop.length > 0 && !(await this.#d.runtime.hasImage(pod.image))) return this.#pullFirst(r, pod, stop);
     // Somebody may have started to use one of them while we were asking around.
     const spares = r.policy === 'rule' && !r.agreed;
-    if (spares && stop.some((id) => this.#d.activity.inFlight(id) > 0)) return this.#evaluate(r);
-
-    await this.#select(r);
+    const undo = await this.#select(r);
+    // From here to the stops nothing may wait, or a request that arrives meanwhile is cut off.
+    if (spares && stop.some((id) => this.#d.activity.inFlight(id) > 0)) {
+      await undo();
+      return this.#evaluate(r);
+    }
     const live = this.#addLive(pod, claimMB);
     const stops = stop.map((id) => this.#stop(id, r.actor, { madeRoomFor: podName }));
     for (const s of stops) s.catch(() => {}); // awaited in #bringUp
     await this.#setState(pod.id, 'starting');
+    await this.#replaceOlder(r);
     await this.#update(r, { state: 'starting', proposal: [], blockers: [] });
     await this.#note({ actor: r.actor, action: 'pod.start', podId: pod.id, podName, appId: r.appId });
     live.starting = this.#bringUp(live, stops).catch((e) => this.#startFailed(live, e));
   }
 
   /** Points the app at its new pod. Not before that pod really starts, or a cancelled switch would cut the app off. */
-  async #select(r: OpenRequest): Promise<void> {
-    if (!r.appId || r.choice === null) return;
-    const newest = this.#chosen.get(r.appId) === r.choice;
-    r.choice = null;
+  async #select(r: OpenRequest): Promise<() => Promise<void>> {
+    const { apps } = this.#d;
+    const { appId } = r;
+    if (!appId || r.choice === null || this.#chosen.get(appId) !== r.choice) return async () => {};
     // The app may be gone or may have lost the pod while the request waited.
-    if (newest) await this.#d.apps.select(r.appId, r.podId).catch(() => {});
+    const choose = (podId: string) => apps.select(appId, podId).catch(() => {});
+    const before = (await apps.get(appId).catch(() => null))?.activePodId;
+    await choose(r.podId);
+    return async () => {
+      if (before) await choose(before);
+    };
+  }
+
+  /** The app has its new pod. An older choice that still waits would only take it away again. */
+  async #replaceOlder(r: OpenRequest): Promise<void> {
+    const { appId, choice } = r;
+    r.choice = null;
+    if (!appId || choice === null || this.#chosen.get(appId) !== choice) return;
+    for (const o of [...this.#open.values()])
+      if (o.appId === appId && o.choice !== null && o.choice < choice && o.state !== 'starting')
+        await this.#settle(o, 'cancelled', 'cancelled');
   }
 
   /** A wrong name or a long download should not cost anybody their running pod. */
@@ -777,8 +805,15 @@ export class Coordinator {
     if (!isOpen(r.state)) return;
     r.state = state;
     r.error = error;
-    if (r.appId && r.choice !== null && this.#chosen.get(r.appId) === r.choice) this.#chosen.delete(r.appId);
     this.#open.delete(r.id);
+    if (r.appId && r.choice !== null && this.#chosen.get(r.appId) === r.choice) {
+      // Taken back, so the choice before it counts again.
+      const left = [...this.#open.values()].flatMap((o) =>
+        o.appId === r.appId && o.choice !== null ? [o.choice] : [],
+      );
+      if (left.length > 0) this.#chosen.set(r.appId, Math.max(...left));
+      else this.#chosen.delete(r.appId);
+    }
     this.#settling.set(r.id, view(r));
     await this.#save(`request:${r.id}`, async () => {
       await this.#d.db.update(requests).set({ state, error, updatedAt: new Date() }).where(eq(requests.id, r.id));

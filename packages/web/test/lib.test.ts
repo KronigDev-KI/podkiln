@@ -7,6 +7,7 @@ import { linePath } from '../src/lib/chart.ts';
 import { duration, formatter } from '../src/lib/format.ts';
 import { example, groups } from '../src/lib/openapi.ts';
 import { podColors } from '../src/lib/palette.ts';
+import { withProgress } from '../src/lib/progress.ts';
 import { sseLines } from '../src/lib/stream.ts';
 
 describe('texts', () => {
@@ -179,4 +180,13 @@ test('sizes of files', () => {
     '4.9 GB',
     '1.9 TB',
   ]);
+});
+
+test('live progress shows until the list itself is newer', () => {
+  const row = { id: '1', receivedBytes: 1, state: 'queued' };
+  const list = { downloads: [row, { ...row, id: '2' }] };
+  const now = { state: 'running' as const, receivedBytes: 50, totalBytes: 100, bytesPerSec: 5 };
+  const progress = { 1: { ...now, at: 20 }, 9: { ...now, at: 20 } };
+  expect(withProgress(list as never, 10, progress).downloads).toMatchObject([now, { receivedBytes: 1 }]);
+  expect(withProgress(list as never, 30, progress)).toBe(list);
 });
