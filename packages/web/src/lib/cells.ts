@@ -40,3 +40,10 @@ export function wanted(owner: Owner[], stopping: ReadonlySet<string>, cells: num
   const freed = owner.flatMap((id, i) => (id !== null && stopping.has(id) ? [i] : []));
   return new Set([...free, ...freed].slice(0, cells));
 }
+
+/** There is room for five names. With more, the four largest stay and the others are counted. */
+export function largest<T>(items: T[], size: (item: T) => number): { shown: T[]; rest: T[] } {
+  if (items.length <= 5) return { shown: items, rest: [] };
+  const top = new Set([...items].sort((a, b) => size(b) - size(a)).slice(0, 4));
+  return { shown: items.filter((x) => top.has(x)), rest: items.filter((x) => !top.has(x)) };
+}

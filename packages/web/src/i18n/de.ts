@@ -105,6 +105,7 @@ export const de: Messages = {
     freeOf: (total) => `frei von ${total} GB`,
     free: 'Frei',
     system: 'System und Reserve',
+    others: (n) => `${n} weitere`,
     cell: (gb) => `Eine Zelle ist ${gb} GB`,
     chip: 'Speicherbelegung als 3D-Ansicht. Die Liste daneben enthält dieselben Werte.',
   },

@@ -2,7 +2,7 @@ import { ERROR_STATUS } from '@podkiln/shared';
 import { describe, expect, test } from 'vitest';
 import { de } from '../src/i18n/de.ts';
 import { en } from '../src/i18n/en.ts';
-import { allocate, gridFor, wanted } from '../src/lib/cells.ts';
+import { allocate, gridFor, largest, wanted } from '../src/lib/cells.ts';
 import { linePath } from '../src/lib/chart.ts';
 import { duration, formatter } from '../src/lib/format.ts';
 import { podColors } from '../src/lib/palette.ts';
@@ -133,4 +133,14 @@ test('log lines survive being cut anywhere on the way', async () => {
   const lines: unknown[] = [];
   for await (const line of sseLines(body)) lines.push(line);
   expect(lines).toEqual(['first ä', 'second']);
+});
+
+test('five pods are all named, of more only the four largest', () => {
+  const pods = [3, 9, 1, 7, 5, 8].map((mb) => ({ id: `p${mb}`, mb }));
+  const size = (p: { mb: number }) => p.mb;
+  expect(largest(pods.slice(0, 5), size)).toEqual({ shown: pods.slice(0, 5), rest: [] });
+  const { shown, rest } = largest(pods, size);
+  // The order stays, so nothing jumps around when a value changes a little.
+  expect(shown.map(size)).toEqual([9, 7, 5, 8]);
+  expect(rest.map(size)).toEqual([3, 1]);
 });

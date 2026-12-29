@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n/index.tsx';
-import { allocate, gridFor, type Owner, wanted } from '../lib/cells.ts';
+import { allocate, gridFor, largest, type Owner, wanted } from '../lib/cells.ts';
 import { machineMB, type PodView } from '../lib/data.ts';
 import type { Host } from '../lib/types.ts';
 import type { Chip } from '../scene/chip.ts';
@@ -67,6 +67,7 @@ export function MemoryChip({ host, pods }: { host: Host; pods: PodView[] }) {
       running.map((r) => ({ id: r.pod.id, cells: r.cells })),
       count - reserved,
     );
+    const named = new Set(largest(running, (r) => r.live.usedMB).shown.map((r) => r.pod.id));
     const next = ask && pods.find((p) => p.id === ask.podId);
     const stopping = new Set([...leaving, ...running.filter((r) => r.live.state === 'stopping').map((r) => r.pod.id)]);
     chip.current?.update({
@@ -82,6 +83,7 @@ export function MemoryChip({ host, pods }: { host: Host; pods: PodView[] }) {
             cells,
             color: pod.color,
             name: pod.name,
+            named: named.has(pod.id),
             text: live.state === 'ready' ? f.gb(live.usedMB) : t.state[live.state],
             busy: live.busy ? 1 : live.state === 'starting' ? 0.45 : 0,
             progress: live.state === 'starting' ? loaded(pod.id, live.usedMB) : 1,

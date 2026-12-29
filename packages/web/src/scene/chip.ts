@@ -33,7 +33,15 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import type { Grid, Owner } from '../lib/cells.ts';
 
-export type ChipPod = { cells: number; color: string; busy: number; progress: number; name: string; text: string };
+export type ChipPod = {
+  cells: number;
+  color: string;
+  busy: number;
+  progress: number;
+  name: string;
+  text: string;
+  named: boolean;
+};
 export type ChipView = {
   owner: Owner[];
   /** Cells at the end that pods never get. */
@@ -365,7 +373,7 @@ float h2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       tag.width = 0;
     }
     const mine = this.#cells.filter((_, i) => this.#view?.owner[i] === id);
-    tag.el.hidden = mine.length === 0;
+    tag.el.hidden = mine.length === 0 || !(pod.named || on || leaving);
     if (mine.length === 0) return;
     const x = mine.reduce((sum, c) => sum + c.x, 0) / mine.length;
     tag.at.set(x, 0.5, Math.min(...mine.map((c) => c.z)) - 0.35).multiplyScalar(this.#scale);

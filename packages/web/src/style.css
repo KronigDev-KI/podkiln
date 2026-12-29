@@ -1065,6 +1065,9 @@ time {
   opacity: 0;
   transform: scale(0.97);
 }
+.menu[data-ending-style] {
+  transition-duration: 100ms;
+}
 .menu[data-instant] {
   transition: none;
 }

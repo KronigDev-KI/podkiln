@@ -1,6 +1,6 @@
 import { Plus } from 'lucide-react';
 import { useI18n } from '../i18n/index.tsx';
-import { gridFor } from '../lib/cells.ts';
+import { gridFor, largest } from '../lib/cells.ts';
 import { machineMB, type PodView, useApps, useAudit, usePodViews } from '../lib/data.ts';
 import type { Host } from '../lib/types.ts';
 import { AppHead, ModelPicker } from '../ui/AppCard.tsx';
@@ -19,6 +19,8 @@ function Hero({ host, pods }: { host: Host; pods: PodView[] }) {
   const { cellGB, count } = gridFor(machineMB(host.sample));
   const used = running.reduce((sum, p) => sum + (p.live?.usedMB ?? 0), 0);
   const system = Math.max(0, count * cellGB * 1024 - used - freeMB);
+  const size = (p: PodView) => p.live?.usedMB ?? 0;
+  const { shown, rest } = largest(running, size);
   return (
     <section className="hero" aria-label={t.pods.memory}>
       <MemoryChip host={host} pods={pods} />
@@ -30,13 +32,20 @@ function Hero({ host, pods }: { host: Host; pods: PodView[] }) {
         <p>{t.memory.freeOf(f.num(Math.floor(totalMB / 1024)))}</p>
       </div>
       <ul className="legend">
-        {running.map((p) => (
+        {shown.map((p) => (
           <li key={p.id}>
             <i style={{ background: p.color }} />
             <span>{p.name}</span>
             <b>{f.gb(p.live?.usedMB)}</b>
           </li>
         ))}
+        {rest.length > 0 && (
+          <li>
+            <i />
+            <span>{t.memory.others(rest.length)}</span>
+            <b>{f.gb(rest.reduce((sum, p) => sum + size(p), 0))}</b>
+          </li>
+        )}
         <li className="sys">
           <i />
           <span>{t.memory.system}</span>

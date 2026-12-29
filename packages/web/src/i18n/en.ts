@@ -107,6 +107,7 @@ export const en = {
     freeOf: (total: string) => `free of ${total} GB`,
     free: 'Free',
     system: 'System and reserve',
+    others: (n: number) => `${n} more`,
     cell: (gb: string) => `One cell is ${gb} GB`,
     chip: 'Memory allocation as a 3D view. The list next to it has the same values.',
   },
