@@ -267,8 +267,6 @@ export const en = {
     importText: 'Import only what you trust. This is what its pods will run and may access.',
     badFile: 'This file is not a Podkiln template.',
     use: 'Create pod',
-    builtin: 'Included',
-    untested: 'Not tested on real hardware yet',
     vars: (n: number) => (n === 1 ? '1 variable' : `${n} variables`),
     empty: 'No templates yet',
     emptyLead: 'Create one from any container image, or import a file.',
@@ -313,21 +311,6 @@ export const en = {
       clip_vision: 'CLIP Vision',
       upscale_models: 'Upscaler',
       embeddings: 'Embedding',
-    },
-  },
-  /** Same texts as in the server's templates; a test compares them. */
-  builtins: {
-    'koboldcpp-vulkan': {
-      name: 'KoboldCpp (Vulkan)',
-      text: 'Text and images over the KoboldCpp API. Pick models, or put a download address into KCPP_MODEL and set the memory by hand.',
-    },
-    'comfyui-rocm': {
-      name: 'ComfyUI (ROCm)',
-      text: 'ComfyUI with PyTorch for AMD APU. Own nodes and their Python packages are kept.',
-    },
-    blank: {
-      name: 'Blank',
-      text: 'A starting point for your own template. Replace the image and the port.',
     },
   },
   templateForm: {

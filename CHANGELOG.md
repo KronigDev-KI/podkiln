@@ -4,7 +4,7 @@
 
 First version.
 
-- Templates, pods and apps with several models
+- Templates from any container image, pods, and apps with several models
 - Memory planning with the rules "stop unused pods only", "always ask" and "always switch"
 - Start on demand through app addresses, one port per pod, control API with keys
 - Model downloads from Hugging Face and direct links

@@ -268,10 +268,8 @@ test('a model is found, downloaded, offered to a pod and deleted', async ({ page
   await expect(dialog).toBeHidden();
   await expect(page.getByRole('progressbar', { name: 'mmproj-Cinder-8B-f16' })).toBeVisible();
   await expect(page.getByText('mmproj/mmproj-Cinder-8B-f16.gguf')).toBeVisible();
-  const { name, id } = (await api(page, 'GET', '/templates')).find(
-    (x: { name: string }) => x.name === 'KoboldCpp (Vulkan)',
-  );
-  expect(name).toBeTruthy();
+  const spec = { image: 'example/koboldcpp:1', ports: [{ container: 5001 }], modelRoles: ['text', 'mmproj'] };
+  const { id } = await api(page, 'POST', '/templates', { name: 'Sees pictures', spec });
   await page.goto(`/pods/new?template=${id}`);
   await page
     .getByLabel(t.templateForm.role.mmproj, { exact: true })

@@ -267,8 +267,6 @@ export const de: Messages = {
       'Importiere nur, was du für vertrauenswürdig hältst. Das führen seine Pods aus, und darauf greifen sie zu.',
     badFile: 'Diese Datei ist kein Podkiln-Template.',
     use: 'Pod anlegen',
-    builtin: 'Mitgeliefert',
-    untested: 'Noch nicht auf echter Hardware getestet',
     vars: (n) => (n === 1 ? '1 Variable' : `${n} Variablen`),
     empty: 'Noch keine Templates',
     emptyLead: 'Lege eines aus einem beliebigen Container-Image an oder importiere eine Datei.',
@@ -313,20 +311,6 @@ export const de: Messages = {
       clip_vision: 'CLIP Vision',
       upscale_models: 'Upscaler',
       embeddings: 'Embedding',
-    },
-  },
-  builtins: {
-    'koboldcpp-vulkan': {
-      name: 'KoboldCpp (Vulkan)',
-      text: 'Text und Bilder über die KoboldCpp-API. Wähle Modelle, oder trage eine Download-Adresse in KCPP_MODEL ein und setze den Speicher von Hand.',
-    },
-    'comfyui-rocm': {
-      name: 'ComfyUI (ROCm)',
-      text: 'ComfyUI mit PyTorch für AMD APU. Eigene Nodes und ihre Python-Pakete bleiben erhalten.',
-    },
-    blank: {
-      name: 'Leer',
-      text: 'Ein Ausgangspunkt für dein eigenes Template. Ersetze Image und Port.',
     },
   },
   templateForm: {

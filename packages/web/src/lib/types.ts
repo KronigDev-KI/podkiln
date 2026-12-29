@@ -47,8 +47,6 @@ export type App = {
 export type Template = {
   id: string;
   name: string;
-  builtin: string | null;
-  tested: boolean;
   spec: Omit<TemplateSpec, 'env'> & { env: MaskedEnvVar[] };
 };
 export type Sample = {

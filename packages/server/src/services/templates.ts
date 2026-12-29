@@ -1,4 +1,4 @@
-import { exportTemplate, PodkilnError, type TemplateExport, TemplateInput, TemplateSpec } from '@podkiln/shared';
+import { exportTemplate, PodkilnError, type TemplateExport, TemplateInput, type TemplateSpec } from '@podkiln/shared';
 import { asc, eq } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { templates } from '../db/schema.ts';
@@ -51,7 +51,7 @@ export class TemplateService {
     const { name, spec } = TemplateInput.parse(input);
     const [row] = await this.#db
       .update(templates)
-      .set({ name, spec: await this.#seal(spec, old.spec as TemplateSpec), tested: false, updatedAt: new Date() })
+      .set({ name, spec: await this.#seal(spec, old.spec as TemplateSpec), updatedAt: new Date() })
       .where(eq(templates.id, id))
       .returning();
     return view(row as Row);
@@ -65,15 +65,6 @@ export class TemplateService {
   async export(id: string): Promise<TemplateExport> {
     const row = await this.row(id);
     return exportTemplate(row.name, row.spec as TemplateSpec);
-  }
-
-  /** Adds or refreshes a template that ships with Podkiln. */
-  async putBuiltin(key: string, name: string, spec: TemplateSpec, tested: boolean): Promise<void> {
-    const parsed = TemplateSpec.parse(spec);
-    await this.#db
-      .insert(templates)
-      .values({ builtin: key, name, spec: parsed, tested })
-      .onConflictDoNothing({ target: templates.builtin });
   }
 
   async #seal(spec: TemplateSpec, stored: TemplateSpec | null): Promise<TemplateSpec> {

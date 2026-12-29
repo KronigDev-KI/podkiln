@@ -55,7 +55,7 @@ git pull
 docker compose up -d --build
 ```
 
-The database is brought up to date at the start. Running pods keep running. Existing templates and pods stay as they are. Changes to an included template reach a pod through **Take over template changes** in the menu of the pod.
+The database is brought up to date at the start. Running pods keep running. Existing templates and pods stay as they are. Changes to a template reach a pod through **Take over template changes** in its menu.
 
 ## Backups
 
@@ -73,6 +73,20 @@ docker compose exec -T db psql -U podkiln podkiln < podkiln.sql
 docker compose up -d --build
 ```
 
+## Processors with integrated AMD graphics
+
+CPU and GPU share one memory here. Set the fixed graphics memory in the BIOS (often called UMA frame buffer) to its smallest value; the GPU takes the rest when it needs it.
+
+Linux lets the GPU use about half of the memory by default. On kernels that support it, `amd-ttm` raises this limit. Leave some room for the system, for example 48 of 64 GB:
+
+```bash
+sudo apt install -y pipx && pipx ensurepath && exec $SHELL -l
+pipx install amd-debug-tools
+amd-ttm              # shows the current value
+amd-ttm --set 48
+sudo reboot
+```
+
 ## NVIDIA
 
 Experimental and not tested on real hardware. It needs the NVIDIA Container Toolkit. The Podkiln image has no `nvidia-smi`, so give Podkiln itself access to the driver in `docker-compose.override.yml`:
@@ -86,7 +100,7 @@ services:
       NVIDIA_DRIVER_CAPABILITIES: utility
 ```
 
-The included AI templates are made for AMD. Create your own with the NVIDIA profile.
+Choose the NVIDIA profile in your templates.
 
 ## If something does not work
 
@@ -96,4 +110,4 @@ The included AI templates are made for AMD. Create your own with the NVIDIA prof
 | A pod reports a GPU permission error | `PODKILN_GPU_GROUPS` must match `getent group video render`                                           |
 | Models cannot be saved               | The data folder must belong to user id 1000                                                           |
 | ROCm does not start in a pod         | Look for `/dev/kfd` on the host, then read the log of the pod                                         |
-| Less memory than expected            | [Shared memory](shared-memory.md)                                                                           |
+| Less memory than expected            | [Processors with integrated AMD graphics](#processors-with-integrated-amd-graphics)                   |

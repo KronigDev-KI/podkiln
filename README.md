@@ -10,9 +10,9 @@ One machine rarely has room for a large language model, an image generator and a
 
 ## What it does
 
-- **Templates and pods.** A template holds the image, variables, folders and memory of a program. KoboldCpp and ComfyUI are included; any other container image works too. Export and import templates as files.
+- **Templates and pods.** A template holds the image, variables, folders and memory of a program. Make one from any container image, or import one as a file. Nothing is predefined.
 - **Apps with several models.** Give an app its own list of pods and switch between them in the dashboard or over the API. The address of the app stays the same.
-- **Start on demand.** A request to a sleeping app starts its pod and is held until the pod is ready.
+- **Start on demand.** A request to a sleeping app starts its pod and is held until the pod is ready. Podkiln understands KoboldCpp and ComfyUI, so it knows when they are loaded and when they work.
 - **Memory rules.** Stop unused pods only, always ask, or always switch. Set it for everything or per app, and protect pods that apps must never stop.
 - **Models.** Download from Hugging Face or any direct link, with resume and checksum. All pods share one folder.
 - **Monitoring.** GPU, memory, CPU, temperature, power and disk, with 30 days of history and a log of who started what.
@@ -40,19 +40,17 @@ docker compose up -d --build
 docker compose logs podkiln | grep "Setup code"
 ```
 
-Open `http://<address of the machine>:7070`. [Installation](docs/install.md) covers settings, updates and backups. For AMD APUmachines, read [Shared memory](docs/shared-memory.md) first: by default the GPU gets only about half of the memory.
+Open `http://<address of the machine>:7070`. [Installation](docs/install.md) covers settings, updates and backups. Then make your [first template](docs/templates.md#your-first-template).
 
-| GPU                               | State                                                                                                    |
-| --------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| AMD, shared memory (AMD APU) | Main target. The included AI templates have not been run on real hardware yet; the dashboard marks them. |
-| AMD, own memory                   | Implemented, not tested on real hardware                                                                 |
-| NVIDIA                            | Experimental, see [Installation](docs/install.md#nvidia)                                                 |
-| None                              | Works, pods use system memory                                                                            |
+| GPU                                    | State                                                    |
+| -------------------------------------- | -------------------------------------------------------- |
+| AMD, own memory or shared with the CPU | Implemented, not tested on real hardware yet             |
+| NVIDIA                                 | Experimental, see [Installation](docs/install.md#nvidia) |
+| None                                   | Works, pods use system memory                            |
 
 ## Documentation
 
 - [Installation, settings, updates, backups](docs/install.md)
-- [Preparing a machine with shared memory](docs/shared-memory.md)
 - [Templates and models](docs/templates.md)
 - [Using Podkiln from your own programs](docs/api.md)
 - [HTTPS](docs/https.md)

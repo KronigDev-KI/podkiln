@@ -2,6 +2,16 @@
 
 A template describes how a program runs. A pod is made from it and keeps its own copy, so changing a template never changes a pod by surprise.
 
+## Your first template
+
+Podkiln comes without templates. **Templates → New template** needs three things:
+
+1. the container image, for example `ghcr.io/name/tool:1.2`
+2. the port on which the program listens
+3. the memory it needs
+
+For AI programs, also choose the GPU profile, mount the folder `models`, and tick the kinds of models that a pod may choose. **Export** saves a template as a file without its secrets, and **Import** reads such a file.
+
 ## Variables
 
 | Kind              | Use                                                                               |
@@ -38,10 +48,8 @@ A new pod starts with an estimate: the value of the template plus the size of it
 
 The folders follow ComfyUI: `checkpoints`, `loras`, `vae` and so on, plus `text` and `mmproj` for language models. Files that you copy into `models` yourself appear after **Check folder**.
 
-## The included templates
+## Programs
 
-**KoboldCpp (Vulkan).** Choose the models in the pod. Alternatively, put a download address into `KCPP_MODEL`; the file then belongs to that pod alone, and you set the memory by hand. More options go into `KCPP_ARGS`. Keep `KCPP_DONT_TUNNEL`: without it, the image opens a public tunnel, and anyone on the internet could use the pod. The program stays on the version it first downloaded until you delete `koboldcpp/koboldcpp` in the data folder.
+The field **Program** tells Podkiln how to see whether a pod is loaded and whether it works. KoboldCpp and ComfyUI are known; for anything else, choose **Any program**.
 
-**ComfyUI (ROCm).** Own nodes, their Python packages, workflows and results are kept in the data folder. More options go into `COMFYUI_ARGS`.
-
-**Blank.** A start for your own.
+The official KoboldCpp image opens a public tunnel to the internet by default. Add the variable `KCPP_DONT_TUNNEL` with the value `true` to your template, or anyone could use the pod.

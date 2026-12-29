@@ -3,7 +3,6 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useLocation, useSearchParams } from 'wouter';
 import { useI18n } from '../i18n/index.tsx';
-import { about } from '../lib/about.ts';
 import { api } from '../lib/api.ts';
 import { refresh, together, useApps, useModels, usePods, useTemplates } from '../lib/data.ts';
 import type { App, Model, Pod, Template } from '../lib/types.ts';
@@ -148,11 +147,11 @@ function PodForm({
           {(p) => <input {...p} type="text" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />}
         </Field>
         {!pod && (
-          <Field label={t.podForm.template} hint={template && about(template, t).text} error={errors.templateId}>
+          <Field label={t.podForm.template} hint={template?.spec.description} error={errors.templateId}>
             {(p) => (
               <Select
                 {...p}
-                options={Object.fromEntries(templates.map((x) => [x.id, about(x, t).name]))}
+                options={Object.fromEntries(templates.map((x) => [x.id, x.name]))}
                 value={templateId}
                 onChange={(e) => {
                   setTemplateId(e.target.value);

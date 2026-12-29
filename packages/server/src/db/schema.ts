@@ -53,8 +53,6 @@ export const templates = pgTable('templates', {
   id: uuid().primaryKey().defaultRandom(),
   name: text().notNull(),
   spec: jsonb().notNull(),
-  builtin: text().unique(),
-  tested: boolean().notNull().default(false),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });

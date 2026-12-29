@@ -1,6 +1,5 @@
 import { AppSpec, TemplateInput } from '@podkiln/shared';
 import { expect, test } from 'vitest';
-import { builtins } from '../../server/src/templates/builtin.ts';
 import { en } from '../src/i18n/en.ts';
 import { validate } from '../src/lib/validate.ts';
 import { slugOf } from '../src/pages/AppForm.tsx';
@@ -47,13 +46,6 @@ test('a secret survives a name that was changed and changed back, and is never e
 test('the row with the problem is the one that is marked', () => {
   const rows = ['OK', '1BAD', 'TWICE', 'TWICE'].map((name) => envRow({ name, kind: 'plain', value: '' }));
   expect(envProblems(rows, en)).toEqual({ [rows[1]?.key ?? '']: en.invalid.env, [rows[3]?.key ?? '']: en.invalid.env });
-});
-
-test('the included templates are described in both languages', () => {
-  for (const b of builtins) {
-    expect(en.builtins).toHaveProperty(b.key);
-    expect(en.builtins[b.key as keyof typeof en.builtins]).toEqual({ name: b.name, text: b.spec.description });
-  }
 });
 
 test('names become short names', () => {

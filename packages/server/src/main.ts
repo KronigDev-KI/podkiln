@@ -9,7 +9,6 @@ import { keepDemoBusy, seedDemo } from './demo.ts';
 import { createKiln } from './kiln.ts';
 import { openMachine } from './machine.ts';
 import { PortManager } from './proxy/ports.ts';
-import { builtins } from './templates/builtin.ts';
 
 const config = loadConfig(process.env);
 const db = createDb(config.databaseUrl);
@@ -25,7 +24,6 @@ const kiln = await createKiln({
   mountRoots: config.mountRoots,
   podPorts: config.podPorts,
 });
-for (const b of builtins) await kiln.templates.putBuiltin(b.key, b.name, b.spec, b.tested);
 const auth = new AuthService(db);
 const keys = new KeyService(db);
 const ports = new PortManager(kiln, auth, keys);

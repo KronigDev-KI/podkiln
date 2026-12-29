@@ -2,7 +2,6 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { loadConfig } from '../src/config.ts';
 import { models } from '../src/db/schema.ts';
 import { openMachine } from '../src/machine.ts';
-import { builtins } from '../src/templates/builtin.ts';
 import { type TestKiln, testKiln } from './helpers/kiln.ts';
 
 const touched = vi.hoisted(() => [] as string[]);
@@ -63,32 +62,31 @@ async function addModel(path: string): Promise<string> {
   return row?.id ?? '';
 }
 
-/** What the container would get when started from a built-in template. */
-async function resolved(key: string, chosen: { role: 'text' | 'image'; path: string }[] = []) {
+/** What the container of a language model would get. */
+async function resolved(chosen: { role: 'text' | 'image'; path: string }[] = []) {
   k ??= await testKiln();
-  const template = builtins.find((b) => b.key === key);
-  if (!template) throw new Error(`no template ${key}`);
-  const t = await k.templates.create({ name: `${key} ${Math.random()}`, spec: template.spec } as never);
-  const modelIds = await Promise.all(chosen.map(async (m) => ({ role: m.role, modelId: await addModel(m.path) })));
-  const pod = await k.pods.create({ name: key, templateId: t.id, models: modelIds } as never);
-  return k.pods.resolve(pod.id);
+  const value =
+    "--ctx 8192{{#model.text}} --model '{{model.text.path}}'{{/model.text}}{{#model.image}} --paint '{{model.image.path}}'{{/model.image}}";
+  const spec = {
+    image: 'example/llm:1',
+    modelRoles: ['text', 'image'],
+    ports: [{ container: 5001 }],
+    env: [{ name: 'ARGS', kind: 'placeholder', value }],
+    volumes: [{ host: 'models', container: '/models', readOnly: true }],
+  };
+  const t = await k.templates.create({ name: 'llm', spec } as never);
+  const models = await Promise.all(chosen.map(async (m) => ({ role: m.role, modelId: await addModel(m.path) })));
+  const pod = await k.pods.create({ name: 'llm', templateId: t.id, models } as never);
+  return (await k.pods.resolve(pod.id)).env.ARGS;
 }
 
-test('KoboldCpp never opens a public tunnel and gets the chosen models', async () => {
-  const pod = await resolved('koboldcpp-vulkan', [
+test('the chosen models reach the program, and parts without a model are left out', async () => {
+  const both = [
     { role: 'text', path: 'text/big one.gguf' },
     { role: 'image', path: 'checkpoints/paint.safetensors' },
-  ]);
-  expect(pod.env.KCPP_DONT_TUNNEL).toBe('true');
-  expect(pod.env.KCPP_ARGS).toBe(
-    "--usevulkan --gpulayers 999 --contextsize 8192 --model '/models/text/big one.gguf' --sdmodel '/models/checkpoints/paint.safetensors'",
+  ] as const;
+  expect(await resolved([...both])).toBe(
+    "--ctx 8192 --model '/models/text/big one.gguf' --paint '/models/checkpoints/paint.safetensors'",
   );
-  expect((await resolved('koboldcpp-vulkan')).env.KCPP_ARGS).toBe('--usevulkan --gpulayers 999 --contextsize 8192');
-});
-
-test('all built-in templates resolve and are marked untested', async () => {
-  for (const b of builtins) {
-    expect(b.tested).toBe(false);
-    expect((await resolved(b.key)).image).toMatch(/:/);
-  }
+  expect(await resolved()).toBe('--ctx 8192');
 });

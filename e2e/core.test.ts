@@ -39,19 +39,16 @@ test('from first start to switching between two pods, and all of it survives a r
   const code = (await compose('logs', 'podkiln')).match(/Setup code: (\S+)/)?.[1];
   expect(await api('POST', '/auth/setup', { code, password: 'a long password' })).toMatchObject({ status: 200 });
 
-  const { body: templates } = await api('GET', '/admin/templates');
-  expect(templates.map((t: { builtin: string; tested: boolean }) => [t.builtin, t.tested]).sort()).toEqual([
-    ['blank', false],
-    ['comfyui-rocm', false],
-    ['koboldcpp-vulkan', false],
-  ]);
-  const pod = async (name: string, builtin: string) => {
-    const templateId = templates.find((t: { builtin: string }) => t.builtin === builtin).id;
+  // Nothing is predefined.
+  expect((await api('GET', '/admin/templates')).body).toEqual([]);
+  const pod = async (name: string, adapter: string) => {
+    const spec = { image: `example/${adapter}:1`, adapter, ports: [{ container: 5001, web: true }] };
+    const templateId = (await api('POST', '/admin/templates', { name, spec })).body.id;
     const res = await api('POST', '/admin/pods', { name, templateId, manualMB: 70_000 });
     expect(res.status).toBe(201);
     return res.body.id as string;
   };
-  const [writer, painter] = [await pod('Writer', 'koboldcpp-vulkan'), await pod('Painter', 'comfyui-rocm')];
+  const [writer, painter] = [await pod('Writer', 'koboldcpp'), await pod('Painter', 'comfyui')];
   const app = await api('POST', '/admin/apps', {
     name: 'Storyteller',
     slug: 'storyteller',
@@ -88,7 +85,7 @@ test('from first start to switching between two pods, and all of it survives a r
   await compose('restart', 'podkiln');
   await compose('up', '-d', '--wait');
   expect((await api('GET', '/auth/status')).body).toEqual({ setUp: true, signedIn: true });
-  expect((await api('GET', '/admin/templates')).body).toHaveLength(3);
+  expect((await api('GET', '/admin/templates')).body).toHaveLength(2);
   expect((await api('GET', '/admin/pods')).body.map((p: { name: string }) => p.name).sort()).toEqual([
     'Painter',
     'Writer',
