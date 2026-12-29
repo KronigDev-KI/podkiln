@@ -42,7 +42,13 @@ const makePod = (over: Partial<ResolvedPod> = {}): ResolvedPod => {
 
 beforeAll(async () => {
   await runtime.init();
-}, 60_000);
+  // Starting does not load images, and a fresh machine has none.
+  const there = await docker
+    .getImage(IMAGE)
+    .inspect()
+    .catch(() => null);
+  if (!there) await runtime.pull(IMAGE, () => {});
+}, 180_000);
 afterEach(async () => {
   await Promise.all(used.splice(0).map((id) => runtime.stop(id, 0)));
 });
