@@ -17,17 +17,12 @@ export const EnvVar = z.strictObject({
 export type EnvVar = z.infer<typeof EnvVar>;
 
 /** A tag or digest is required, so a pod never changes under your feet without a visible edit. */
+const IMAGE = /^(?:[\w.-]+(?::\d+)?\/)?[\w./-]+?(?::[\w][\w.-]*(?:@sha256:[a-f0-9]{64})?|@sha256:[a-f0-9]{64})$/;
 export const ImageRef = z
   .string()
   .max(512)
-  .regex(
-    /^(?:[\w.-]+(?::\d+)?\/)?[\w./-]+?(?::[\w][\w.-]*(?:@sha256:[a-f0-9]{64})?|@sha256:[a-f0-9]{64})$/,
-    'needs a tag or digest',
-  )
-  .refine((ref) => {
-    const last = ref.split('/').at(-1) ?? '';
-    return last.includes(':');
-  }, 'needs a tag or digest');
+  // The second check keeps a registry port from passing as a tag.
+  .refine((ref) => IMAGE.test(ref) && ref.slice(ref.lastIndexOf('/') + 1).includes(':'), 'needs a tag or digest');
 
 export const PortSpec = z.strictObject({
   container: z.number().int().min(1).max(65535),
@@ -85,6 +80,10 @@ export function exportTemplate(name: string, spec: TemplateSpec): TemplateExport
   return { podkiln: 1, name, spec: { ...spec, env } };
 }
 
+const IdleLimit = z.number().int().min(0).max(604_800);
+const IdleStop = z.number().int().min(60).max(604_800).nullable();
+const ManualMB = z.number().int().min(1).nullable();
+
 /** What a user sets on a pod. The template is copied, so later template edits do not change it. */
 export const PodSpec = z.strictObject({
   name: Name,
@@ -92,11 +91,21 @@ export const PodSpec = z.strictObject({
   env: z.array(EnvVar).default([]),
   models: z.array(z.strictObject({ modelId: z.uuid(), role: ModelRole })).default([]),
   protected: z.boolean().default(false),
-  idleLimitSec: z.number().int().min(0).max(604_800).default(600),
-  idleStopSec: z.number().int().min(60).max(604_800).nullable().default(null),
-  manualMB: z.number().int().min(1).nullable().default(null),
+  idleLimitSec: IdleLimit.default(600),
+  idleStopSec: IdleStop.default(null),
+  manualMB: ManualMB.default(null),
 });
 export type PodSpec = z.infer<typeof PodSpec>;
+
+/** Settings that may change while a pod runs. Missing fields stay as they are. */
+export const PodPatch = z.strictObject({
+  name: Name.optional(),
+  protected: z.boolean().optional(),
+  idleLimitSec: IdleLimit.optional(),
+  idleStopSec: IdleStop.optional(),
+  manualMB: ManualMB.optional(),
+});
+export type PodPatch = z.infer<typeof PodPatch>;
 
 export const AppSpec = z.strictObject({
   name: Name,

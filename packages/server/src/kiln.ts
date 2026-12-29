@@ -1,15 +1,17 @@
 import { type Adapter, adapters } from './adapters/index.ts';
 import { Activity } from './coordinator/activity.ts';
-import { Coordinator, type CoordinatorDeps } from './coordinator/coordinator.ts';
+import { Coordinator } from './coordinator/coordinator.ts';
 import type { Db } from './db/client.ts';
 import { EventBus } from './events.ts';
-import type { HostProbe } from './host/types.ts';
+import { History } from './host/history.ts';
+import type { HostProbe, HostSample } from './host/types.ts';
 import type { ResolvedPod, Runtime } from './runtime/types.ts';
 import { AppService } from './services/apps.ts';
 import { AuditLog } from './services/audit.ts';
 import { PodService } from './services/pods.ts';
 import { SettingsService } from './services/settings.ts';
 import { TemplateService } from './services/templates.ts';
+import { sendAskWebhook } from './webhook.ts';
 
 export type KilnOptions = {
   db: Db;
@@ -21,7 +23,6 @@ export type KilnOptions = {
   now?: () => number;
   readyPollMs?: number;
   adapterFor?: (pod: ResolvedPod) => Adapter;
-  onAsk?: CoordinatorDeps['onAsk'];
 };
 
 /** Wires the parts together. HTTP comes on top, in app.ts. */
@@ -48,9 +49,25 @@ export async function createKiln(o: KilnOptions) {
     adapterFor,
     now,
     readyPollMs: o.readyPollMs ?? 500,
-    ...(o.onAsk && { onAsk: o.onAsk }),
+    onAsk: (r) =>
+      void sendAskWebhook(r, { settings, pods, apps }).catch((e) => console.error('webhook failed:', e.message)),
   });
   await coordinator.init();
+
+  const history = new History(o.db);
+  const timers: NodeJS.Timeout[] = [];
+  let latest: HostSample | null = null;
+  let samples = 0;
+
+  async function sample(): Promise<void> {
+    latest = await o.probe.read();
+    events.emit({ type: 'metrics', sample: latest });
+    if (samples++ % 5 === 0) await history.record(latest);
+  }
+  const every = (ms: number, what: string, run: () => Promise<void>) => {
+    timers.push(setInterval(() => run().catch((e) => console.error(`${what} failed:`, e.message)), ms));
+  };
+
   return {
     db: o.db,
     runtime: o.runtime,
@@ -64,7 +81,19 @@ export async function createKiln(o: KilnOptions) {
     apps,
     coordinator,
     adapterFor,
-    close: () => coordinator.close(),
+    history,
+    sample,
+    latest: () => latest,
+    /** Starts the regular work. Tests drive it by hand instead. */
+    start() {
+      coordinator.start();
+      every(2000, 'reading the machine', sample);
+      every(3_600_000, 'compacting history', () => history.compact());
+    },
+    async close() {
+      timers.forEach(clearInterval);
+      await coordinator.close();
+    },
   };
 }
 

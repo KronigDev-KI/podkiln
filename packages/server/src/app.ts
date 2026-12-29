@@ -1,20 +1,67 @@
+import cookie from '@fastify/cookie';
+import swagger from '@fastify/swagger';
+import { PodkilnError } from '@podkiln/shared';
 import { sql } from 'drizzle-orm';
-import Fastify, { type FastifyInstance } from 'fastify';
-import type { Db } from './db/client.ts';
+import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
+import { z } from 'zod';
+import type { AuthService } from './auth/auth.ts';
+import { createGuard } from './auth/guard.ts';
+import type { KeyService } from './auth/keys.ts';
+import type { Kiln } from './kiln.ts';
+import { adminRoutes } from './routes/admin.ts';
+import { authRoutes } from './routes/auth.ts';
 
-export type AppDeps = { db: Db; logger?: boolean };
+export type AppDeps = { kiln: Kiln; auth: AuthService; keys: KeyService; logger?: FastifyServerOptions['logger'] };
 
-export async function buildApp({ db, logger = false }: AppDeps): Promise<FastifyInstance> {
-  const app = Fastify({ logger });
+export async function buildApp({ kiln, auth, keys, logger = false }: AppDeps): Promise<FastifyInstance> {
+  const app = Fastify({ logger, forceCloseConnections: true });
+  const guard = createGuard(auth, keys);
 
-  app.get('/healthz', async (_req, reply) => {
+  app.setValidatorCompiler(({ schema }) => (data) => {
+    const result = (schema as unknown as z.ZodType).safeParse(data);
+    return result.success ? { value: result.data } : { error: result.error };
+  });
+
+  // Plain objects on purpose: Fastify would serialize an Error its own way.
+  app.setErrorHandler((error: Error & { statusCode?: number; cause?: unknown }, req, reply) => {
+    const zod = error instanceof z.ZodError ? error : error.cause instanceof z.ZodError ? error.cause : null;
+    if (zod) {
+      const issues = zod.issues.map(({ path, message }) => ({ path, message }));
+      return reply.code(400).send(new PodkilnError('invalid_input', 'The input is not valid', { issues }).toJSON());
+    }
+    if (error instanceof PodkilnError) return reply.code(error.status).send(error.toJSON());
+    if (error.statusCode && error.statusCode < 500) {
+      return reply.code(error.statusCode).send(new PodkilnError('invalid_input', error.message).toJSON());
+    }
+    req.log.error(error);
+    return reply.code(500).send(new PodkilnError('internal', 'Something went wrong; the log has details').toJSON());
+  });
+  app.setNotFoundHandler((_req, reply) => reply.code(404).send(new PodkilnError('not_found', 'Nothing here').toJSON()));
+
+  await app.register(cookie);
+  await app.register(swagger, {
+    openapi: { openapi: '3.1.0', info: { title: 'Podkiln', version: '0.1.0' } },
+    transform: ({ schema, url }) => {
+      const out: Record<string, unknown> = { ...schema };
+      for (const part of ['body', 'params', 'querystring'] as const) {
+        const value = schema?.[part];
+        if (value instanceof z.ZodType) out[part] = z.toJSONSchema(value, { io: 'input', unrepresentable: 'any' });
+      }
+      return { schema: out, url };
+    },
+  });
+
+  app.get('/healthz', { schema: { hide: true } }, async (_req, reply) => {
     try {
-      await db.execute(sql`select 1`);
+      await kiln.db.execute(sql`select 1`);
       return { status: 'ok', db: 'ok' };
     } catch {
       return reply.code(503).send({ status: 'error', db: 'down' });
     }
   });
+  app.get('/api/openapi.json', { schema: { hide: true } }, async () => app.swagger());
 
+  await app.register(authRoutes(auth, guard), { prefix: '/api/auth' });
+  await app.register(adminRoutes(kiln, keys, guard), { prefix: '/api/admin' });
   return app;
 }

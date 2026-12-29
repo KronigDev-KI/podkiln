@@ -1,25 +1,21 @@
-import { afterAll, beforeAll, expect, test } from 'vitest';
-import { buildApp } from '../src/app.ts';
-import { withTestDb } from './helpers/db.ts';
+import { afterEach, beforeEach, expect, test } from 'vitest';
+import { type TestServer, testServer } from './helpers/server.ts';
 
-let ctx: Awaited<ReturnType<typeof withTestDb>>;
-beforeAll(async () => {
-  ctx = await withTestDb();
+let s: TestServer;
+beforeEach(async () => {
+  s = await testServer();
 });
-afterAll(() => ctx.close());
+afterEach(() => s.close());
 
 test('reports ok while the database answers', async () => {
-  const app = await buildApp({ db: ctx.db });
-  const res = await app.inject('/healthz');
+  const res = await s.app.inject('/healthz');
   expect(res.statusCode).toBe(200);
   expect(res.json()).toEqual({ status: 'ok', db: 'ok' });
 });
 
 test('reports 503 when the database is gone', async () => {
-  const other = await withTestDb();
-  const app = await buildApp({ db: other.db });
-  await other.close();
-  const res = await app.inject('/healthz');
+  await s.k.db.$client.end({ timeout: 1 });
+  const res = await s.app.inject('/healthz');
   expect(res.statusCode).toBe(503);
   expect(res.json()).toEqual({ status: 'error', db: 'down' });
 });

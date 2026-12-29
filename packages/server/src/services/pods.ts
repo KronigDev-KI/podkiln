@@ -2,6 +2,7 @@ import {
   type EnvVar,
   type ModelRole,
   PodkilnError,
+  type PodPatch,
   PodSpec,
   type PodState,
   renderEnv,
@@ -22,8 +23,6 @@ type Row = typeof pods.$inferSelect;
 /** The template as it was when the pod was made, plus the pod's own values. */
 type Stored = { template: TemplateSpec; env: EnvVar[] };
 type Model = { id: string; role: ModelRole; name: string; path: string; sizeBytes: number };
-
-export type PodFlags = Partial<Pick<PodSpec, 'name' | 'protected' | 'idleLimitSec' | 'idleStopSec' | 'manualMB'>>;
 
 /** Loaded models need a little more room than their files. */
 const MODEL_OVERHEAD = 1.08;
@@ -89,11 +88,11 @@ export class PodService {
   }
 
   /** These settings may change while the pod runs. */
-  async update(id: string, flags: PodFlags) {
+  async update(id: string, patch: PodPatch) {
     await this.row(id);
     await this.#db
       .update(pods)
-      .set({ ...flags, updatedAt: new Date() })
+      .set({ ...patch, updatedAt: new Date() })
       .where(eq(pods.id, id));
     return this.get(id);
   }

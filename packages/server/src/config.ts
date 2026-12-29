@@ -14,6 +14,13 @@ const Env = z.object({
   /** Folder on the host. Pods may only mount paths below it or below PODKILN_EXTRA_ROOTS. */
   PODKILN_DATA_DIR: z.string().default('/srv/podkiln'),
   PODKILN_EXTRA_ROOTS: z.string().default(''),
+  PODKILN_GPU: z.enum(['amd', 'nvidia']).default('amd'),
+  /** Host ids of the video and render groups, separated by ",". */
+  PODKILN_GPU_GROUPS: z
+    .string()
+    .regex(/^(\d+(,\d+)*)?$/)
+    .default(''),
+  PODKILN_NETWORK: z.string().default('podkiln-pods'),
   PODKILN_DEMO: z
     .string()
     .default('')
@@ -27,6 +34,9 @@ export type Config = {
   podPorts: { from: number; to: number };
   dataDir: string;
   mountRoots: string[];
+  gpu: 'amd' | 'nvidia';
+  gpuGroups: string[];
+  podNetwork: string;
   demo: boolean;
 };
 
@@ -43,6 +53,9 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     podPorts: { from, to },
     dataDir: e.PODKILN_DATA_DIR,
     mountRoots: [e.PODKILN_DATA_DIR, ...e.PODKILN_EXTRA_ROOTS.split(':').filter(Boolean)],
+    gpu: e.PODKILN_GPU,
+    gpuGroups: e.PODKILN_GPU_GROUPS.split(',').filter(Boolean),
+    podNetwork: e.PODKILN_NETWORK,
     demo: e.PODKILN_DEMO,
   };
 }
