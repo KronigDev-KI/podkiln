@@ -85,7 +85,7 @@ export const builtins: Builtin[] = [
         { host: 'comfyui', container: '/data' },
         { host: 'models', container: '/data/models' },
       ],
-      memoryMB: 40_000,
+      memoryMB: 40_960,
       startTimeoutSec: 900,
     }),
   },

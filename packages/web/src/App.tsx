@@ -1,0 +1,83 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect } from 'react';
+import { Route, Switch } from 'wouter';
+import { useI18n } from './i18n/index.tsx';
+import { api, errorText, whenSignedOut } from './lib/api.ts';
+import { Activity } from './pages/Activity.tsx';
+import { AppPage } from './pages/AppForm.tsx';
+import { Apps } from './pages/Apps.tsx';
+import { Gate, Login, Setup } from './pages/Auth.tsx';
+import { Overview } from './pages/Overview.tsx';
+import { PodPage } from './pages/PodForm.tsx';
+import { Pods } from './pages/Pods.tsx';
+import { Settings } from './pages/Settings.tsx';
+import { TemplatePage } from './pages/TemplateForm.tsx';
+import { Templates } from './pages/Templates.tsx';
+import { Button, ButtonLink, Empty } from './ui/kit.tsx';
+import { Page, Shell } from './ui/Shell.tsx';
+import { AppState } from './ui/state.tsx';
+
+type Status = { setUp: boolean; signedIn: boolean };
+
+function NotFound() {
+  const { t } = useI18n();
+  return (
+    <Page title={t.common.notFound}>
+      <Empty title="404" lead={t.common.notFound}>
+        <ButtonLink href="/">{t.nav.overview}</ButtonLink>
+      </Empty>
+    </Page>
+  );
+}
+
+export function App() {
+  const { t } = useI18n();
+  const client = useQueryClient();
+  const status = useQuery({ queryKey: ['status'], queryFn: () => api.get<Status>('/auth/status') });
+  useEffect(
+    () =>
+      whenSignedOut(() => {
+        client.setQueryData<Status>(['status'], (old) => old && { ...old, signedIn: false });
+      }),
+    [client],
+  );
+  const done = () => client.invalidateQueries();
+
+  if (!status.data) {
+    if (!status.error) return null;
+    return (
+      <Gate title={t.common.offline} lead={errorText(status.error, t)}>
+        <Button onClick={() => status.refetch()}>{t.common.retry}</Button>
+      </Gate>
+    );
+  }
+  if (!status.data.setUp) return <Setup onDone={done} />;
+  if (!status.data.signedIn) return <Login onDone={done} />;
+  return (
+    <AppState>
+      <Shell>
+        <Switch>
+          <Route path="/" component={Overview} />
+          <Route path="/apps" component={Apps} />
+          <Route path="/apps/new">
+            <AppPage />
+          </Route>
+          <Route path="/apps/:id">{({ id }) => <AppPage id={id} />}</Route>
+          <Route path="/pods" component={Pods} />
+          <Route path="/pods/new">
+            <PodPage />
+          </Route>
+          <Route path="/pods/:id">{({ id }) => <PodPage id={id} />}</Route>
+          <Route path="/activity" component={Activity} />
+          <Route path="/templates" component={Templates} />
+          <Route path="/templates/new">
+            <TemplatePage />
+          </Route>
+          <Route path="/templates/:id">{({ id }) => <TemplatePage id={id} />}</Route>
+          <Route path="/settings" component={Settings} />
+          <Route component={NotFound} />
+        </Switch>
+      </Shell>
+    </AppState>
+  );
+}

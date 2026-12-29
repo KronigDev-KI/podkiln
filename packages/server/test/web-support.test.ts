@@ -89,6 +89,7 @@ describe('demo content', () => {
     await seedDemo(s.k);
     const pods = await s.k.pods.list();
     expect(pods).toHaveLength(6);
+    expect(pods.find((p) => p.name === 'Video Studio')).toMatchObject({ icon: 'image' });
     expect((await s.k.apps.list()).map((a) => a.slug)).toEqual(['atelier', 'copilot', 'storyteller']);
     await expect.poll(async () => (await s.k.pods.list()).filter((p) => p.state === 'ready').length).toBe(3);
     for (const p of pods) {

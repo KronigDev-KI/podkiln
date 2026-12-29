@@ -1,0 +1,34 @@
+import type { Messages } from '../i18n/en.ts';
+
+type Issue = { path: PropertyKey[] };
+type Schema<T> = {
+  safeParse(value: unknown): { success: true; data: T } | { success: false; error: { issues: Issue[] } };
+};
+export type Errors = Record<string, string>;
+
+const has = (value: unknown, path: PropertyKey[]): unknown =>
+  path.reduce<unknown>(
+    (v, key) => (v === null || v === undefined ? v : (v as Record<PropertyKey, unknown>)[key]),
+    value,
+  );
+
+/** Checks with the same rules as the server, and says in the user's language what is wrong. */
+export function validate<T>(schema: Schema<T>, value: unknown, t: Messages): { data: T } | { errors: Errors } {
+  const result = schema.safeParse(value);
+  if (result.success) return { data: result.data };
+  const errors: Errors = {};
+  for (const { path } of result.error.issues) {
+    const field = String(path.at(-1) ?? '');
+    const input = has(value, path);
+    const i = t.invalid;
+    let text = i.generic;
+    if (path.includes('env')) text = i.env;
+    else if (input === '' || input === null || input === undefined) text = i.required;
+    else if (field === 'image') text = i.image;
+    else if (field === 'slug') text = i.slug;
+    else if (field === 'webhookUrl') text = i.url;
+    else if (field === 'healthPath' || (field === 'container' && typeof input === 'string')) text = i.path;
+    errors[path.includes('env') ? 'env' : path.join('.')] ??= text;
+  }
+  return { errors };
+}

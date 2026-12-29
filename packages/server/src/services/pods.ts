@@ -197,6 +197,7 @@ export class PodService {
       ...rest,
       need: needMB(row),
       image: template.image,
+      icon: template.icon ?? null,
       adapter: template.adapter,
       env: maskEnv(env),
       models: (await this.#models(row.id)).map(({ id, role, name }) => ({ id, role, name })),

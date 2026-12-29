@@ -14,5 +14,12 @@
     "verbatimModuleSyntax": true,
     "resolveJsonModule": true
   },
-  "include": ["packages/*/src", "packages/*/test", "e2e", "*.ts"]
+  "include": [
+    "packages/shared/src",
+    "packages/server/src",
+    "packages/server/test",
+    "packages/shared/test",
+    "e2e",
+    "*.ts"
+  ]
 }

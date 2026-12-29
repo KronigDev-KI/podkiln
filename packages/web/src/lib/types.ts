@@ -1,0 +1,99 @@
+import type {
+  AdapterName,
+  EnvVar,
+  ErrorCode,
+  ModelRole,
+  PodState,
+  Policy,
+  RequestState,
+  TemplateSpec,
+} from '@podkiln/shared';
+
+/** What the server answers. */
+export type MaskedEnvVar = EnvVar & { set?: boolean };
+export type Pod = {
+  id: string;
+  name: string;
+  templateId: string | null;
+  state: PodState;
+  error: string | null;
+  port: number | null;
+  protected: boolean;
+  idleLimitSec: number;
+  idleStopSec: number | null;
+  manualMB: number | null;
+  startedAt: string | null;
+  createdAt: string;
+  need: { mb: number; source: 'manual' | 'measured' | 'estimate' };
+  image: string;
+  icon: string | null;
+  adapter: AdapterName;
+  env: MaskedEnvVar[];
+  models: { id: string; role: ModelRole; name: string }[];
+};
+export type App = {
+  id: string;
+  slug: string;
+  name: string;
+  policy: Policy | null;
+  wakeOnRequest: boolean;
+  defaultPodId: string | null;
+  activePodId: string | null;
+  podIds: string[];
+};
+export type Template = {
+  id: string;
+  name: string;
+  builtin: string | null;
+  tested: boolean;
+  spec: Omit<TemplateSpec, 'env'> & { env: MaskedEnvVar[] };
+};
+export type Sample = {
+  memory: {
+    unified: boolean;
+    gpuTotalMB: number;
+    gpuUsedMB: number;
+    memTotalMB: number;
+    memAvailableMB: number;
+  };
+  gpu: { name: string; utilPct: number | null; tempC: number | null; powerW: number | null };
+  cpuPct: number | null;
+};
+export type LivePod = {
+  podId: string;
+  usedMB: number;
+  state: 'starting' | 'ready' | 'stopping';
+  busy: boolean;
+  idleSec: number;
+};
+export type Host = { sample: Sample; memory: { totalMB: number; freeMB: number; pods: LivePod[] } };
+export type MetricKey = 'gpuUsedMB' | 'memUsedMB' | 'gpuPct' | 'cpuPct' | 'tempC' | 'powerW';
+export type MetricPoint = { at: string } & Record<MetricKey, number | null>;
+export type Range = '1h' | '24h' | '30d';
+export type StartRequest = {
+  id: string;
+  podId: string;
+  appId: string | null;
+  origin: 'manual' | 'api' | 'wake';
+  state: RequestState;
+  proposal: string[];
+  error: ErrorCode | null;
+};
+export type AuditEntry = {
+  id: number;
+  at: string;
+  actor: string;
+  action: string;
+  podId: string | null;
+  podName: string | null;
+  appName: string | null;
+  detail: { madeRoomFor?: string; idle?: boolean; code?: ErrorCode };
+};
+export type ApiKey = {
+  id: string;
+  name: string;
+  prefix: string;
+  scope: 'admin' | 'app';
+  appId: string | null;
+  lastUsedAt: string | null;
+};

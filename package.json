@@ -8,16 +8,20 @@
     "node": ">=24.9"
   },
   "scripts": {
+    "dev:web": "pnpm --filter @podkiln/web dev",
+    "build": "pnpm --filter @podkiln/web build",
     "test": "vitest run",
-    "typecheck": "tsc -p .",
+    "typecheck": "tsc -p . && tsc -p packages/web",
     "lint": "biome check .",
     "format": "biome check --write .",
     "db:generate": "pnpm --filter @podkiln/server exec drizzle-kit generate",
     "test:e2e": "vitest run --config vitest.e2e.config.ts",
+    "test:web": "playwright test",
     "test:db": "docker compose -f compose.test.yml up -d --wait"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",
+    "@playwright/test": "1.66.1",
     "@types/node": "26.6.12",
     "typescript": "7.1.2",
     "vitest": "5.1.2"
