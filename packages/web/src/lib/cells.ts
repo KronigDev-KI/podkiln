@@ -1,4 +1,10 @@
-export type Grid = { cols: number; rows: number; cellGB: number; count: number };
+export type Grid = {
+  cols: number;
+  rows: number;
+  cellGB: number;
+  count: number /** Places that have memory behind them. */;
+  cells: number;
+};
 
 /** One cell per gigabyte. Above 256 GB a cell stands for more, so the chip stays readable. */
 export function gridFor(totalMB: number): Grid {
@@ -8,7 +14,7 @@ export function gridFor(totalMB: number): Grid {
   const cells = Math.ceil(gb / cellGB);
   const rows = Math.max(cells >= 12 ? 4 : 2, 2 * Math.round(Math.sqrt(cells / 2) / 2));
   const cols = Math.ceil(cells / rows);
-  return { cols, rows, cellGB, count: cols * rows };
+  return { cols, rows, cellGB, count: cols * rows, cells };
 }
 
 export type Owner = string | null;

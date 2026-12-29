@@ -7,6 +7,7 @@ export type MaskedEnvVar = EnvVar & { set?: boolean };
 export function sealEnv(env: EnvVar[], stored: EnvVar[], key: Buffer): EnvVar[] {
   return env.map((e) => {
     if (e.kind !== 'secret') return e;
+    if (e.value === '') return { name: e.name, kind: e.kind };
     if (e.value !== undefined) return { ...e, value: encryptSecret(e.value, key) };
     const old = stored.find((s) => s.name === e.name && s.kind === 'secret')?.value;
     return old === undefined ? { name: e.name, kind: e.kind } : { ...e, value: old };

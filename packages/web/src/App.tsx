@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { Route, Switch } from 'wouter';
 import { useI18n } from './i18n/index.tsx';
 import { api, errorText, whenSignedOut } from './lib/api.ts';
@@ -11,6 +11,7 @@ import { Models } from './pages/Models.tsx';
 import { Overview } from './pages/Overview.tsx';
 import { PodPage } from './pages/PodForm.tsx';
 import { Pods } from './pages/Pods.tsx';
+import { Reference } from './pages/Reference.tsx';
 import { Settings } from './pages/Settings.tsx';
 import { TemplatePage } from './pages/TemplateForm.tsx';
 import { Templates } from './pages/Templates.tsx';
@@ -38,10 +39,13 @@ export function App() {
   useEffect(
     () =>
       whenSignedOut(() => {
+        // Dialogs live outside of the page and would cover the login.
+        document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         client.setQueryData<Status>(['status'], (old) => old && { ...old, signedIn: false });
       }),
     [client],
   );
+  const opened = useRef(false);
   const done = () => client.invalidateQueries();
 
   if (!status.data) {
@@ -53,7 +57,21 @@ export function App() {
     );
   }
   if (!status.data.setUp) return <Setup onDone={done} />;
-  if (!status.data.signedIn) return <Login onDone={done} />;
+  const { signedIn } = status.data;
+  if (!signedIn && !opened.current) return <Login onDone={done} />;
+  opened.current = true;
+  return (
+    <>
+      {!signedIn && <Login onDone={done} />}
+      {/* Kept while signed out, so a half filled form survives. */}
+      <div className="inside" hidden={!signedIn}>
+        <Inside />
+      </div>
+    </>
+  );
+}
+
+function Inside() {
   return (
     <AppState>
       <Shell>
@@ -76,6 +94,7 @@ export function App() {
           </Route>
           <Route path="/templates/:id">{({ id }) => <TemplatePage id={id} />}</Route>
           <Route path="/models" component={Models} />
+          <Route path="/reference" component={Reference} />
           <Route path="/settings" component={Settings} />
           <Route component={NotFound} />
         </Switch>

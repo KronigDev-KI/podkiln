@@ -29,9 +29,41 @@ export const useSettings = () =>
 export const useKeys = () => useQuery({ queryKey: ['keys'], queryFn: () => api.get<ApiKey[]>('/admin/keys') });
 export const useRequests = () =>
   useQuery({ queryKey: ['requests'], queryFn: () => api.get<StartRequest[]>('/admin/requests') });
-/** Whether a pod works or rests is not announced, so it is asked for. */
-export const useHost = () =>
-  useQuery({ queryKey: ['host'], queryFn: () => api.get<Host>('/admin/host'), refetchInterval: 5000 });
+type Fresh = { sample: Sample; at: number };
+/**
+ * Whether a pod works or rests is not announced, so it is asked for. Samples
+ * arrive as events and are kept apart: writing them into this query would
+ * restart its interval each time, and it would never ask again.
+ */
+export function useHost() {
+  const { data, dataUpdatedAt, error, isPending, refetch } = useQuery({
+    queryKey: ['host'],
+    queryFn: () => api.get<Host>('/admin/host'),
+    refetchInterval: 3000,
+  });
+  const { data: fresh } = useQuery<Fresh | null>({
+    queryKey: ['sample'],
+    queryFn: () => null,
+    enabled: false,
+    staleTime: Number.POSITIVE_INFINITY,
+  });
+  const merged = useMemo(
+    () => (data && fresh && fresh.at > dataUpdatedAt ? { ...data, sample: fresh.sample } : data),
+    [data, dataUpdatedAt, fresh],
+  );
+  return { data: merged, error, isPending, refetch };
+}
+
+type Query = { data: unknown; isPending: boolean; error: unknown; refetch: () => unknown };
+/** Several queries as one. What was loaded before stays valid when a later refresh fails. */
+export function together(...queries: Query[]) {
+  const failed = queries.filter((q) => q.error && q.data === undefined);
+  return {
+    isPending: queries.some((q) => q.isPending),
+    error: failed[0]?.error ?? null,
+    refetch: () => Promise.all(failed.map((q) => q.refetch())),
+  };
+}
 export const useMetrics = (range: Range) =>
   useQuery({
     queryKey: ['metrics', range],
@@ -69,11 +101,12 @@ export function viewPods(pods: Pod[], apps: App[], live: LivePod[]): PodView[] {
 
 /** Pods with everything known about them right now. */
 export function usePodViews() {
-  const { data: pods, error, isPending } = usePods();
+  const query = usePods();
+  const { data: pods } = query;
   const { data: apps } = useApps();
   const { data: host } = useHost();
   const list = useMemo(() => viewPods(pods ?? [], apps ?? [], host?.memory.pods ?? []), [pods, apps, host]);
-  return { list, error, isPending, host };
+  return { list, host, data: pods, error: query.error, isPending: query.isPending, refetch: query.refetch };
 }
 
 export const usedMB = ({ memory: m }: Sample) => (m.unified ? m.memTotalMB - m.memAvailableMB : m.gpuUsedMB);
@@ -96,13 +129,14 @@ export function useLiveEvents(onPull: (podId: string, percent: number | null) =>
     let source: EventSource | null = null;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let quiet: ReturnType<typeof setTimeout> | undefined;
-    let first = true;
+    let missed = false;
 
     const lost = () => {
       source?.close();
       clearTimeout(quiet);
       clearTimeout(retry);
       setLive(false);
+      missed = true;
       retry = setTimeout(connect, RETRY_MS);
       // Tells a missing session apart from a missing server.
       void client.invalidateQueries({ queryKey: ['host'] });
@@ -112,22 +146,23 @@ export function useLiveEvents(onPull: (podId: string, percent: number | null) =>
       quiet = setTimeout(lost, SILENCE_MS);
     };
     function connect() {
-      source = new EventSource('/api/admin/events');
+      const mine = new EventSource('/api/admin/events');
+      source = mine;
       source.onerror = lost;
       alive();
-      source.onopen = () => {
-        setLive(true);
+      source.onopen = async () => {
         alive();
-        // Whatever happened while nobody was listening.
-        if (!first) void client.invalidateQueries();
-        first = false;
+        // Whatever happened while nobody was listening. Until that is here, the numbers are old.
+        if (missed) await client.invalidateQueries();
+        if (source !== mine || mine.readyState === EventSource.CLOSED) return;
+        missed = false;
+        setLive(true);
       };
       source.onmessage = ({ data }) => {
         alive();
         const event = JSON.parse(data) as PodkilnEvent;
         if (event.type === 'metrics') {
-          const sample = event.sample as Sample;
-          client.setQueryData<Host>(['host'], (old) => old && { ...old, sample });
+          client.setQueryData<Fresh>(['sample'], { sample: event.sample as Sample, at: Date.now() });
         } else if (event.type === 'pull') {
           onPull(event.podId, event.percent);
         } else if (event.type === 'models') {

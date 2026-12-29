@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { createContext, type ReactNode, useCallback, useContext, useMemo, useState } from 'react';
+import { createContext, type ReactNode, useCallback, useContext, useMemo, useRef, useState } from 'react';
 import { ApiError, api } from '../lib/api.ts';
 import { refresh, useLiveEvents } from '../lib/data.ts';
 import { useToast } from './toast.tsx';
@@ -20,6 +20,8 @@ type Value = {
   setLeaving(pods: ReadonlySet<string>): void;
   palette: boolean;
   setPalette(open: boolean): void;
+  /** Pods whose start was just asked for. */
+  asking: ReadonlySet<string>;
   /** Starts a pod, for an app when given; asks when others have to stop. */
   start(podId: string, appId?: string | null): Promise<void>;
   stop(podId: string): Promise<void>;
@@ -40,6 +42,8 @@ export function AppState({ children }: { children: ReactNode }) {
   const [selected, select] = useState<string | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [leaving, setLeaving] = useState(NONE);
+  const [asking, setAsking] = useState(NONE);
+  const running = useRef(new Set<string>());
   const [palette, setPalette] = useState(false);
   const [pulls, setPulls] = useState<Record<string, number>>({});
   const onPull = useCallback(
@@ -55,16 +59,22 @@ export function AppState({ children }: { children: ReactNode }) {
 
   const start = useCallback(
     async (podId: string, appId: string | null = null) => {
+      // A double click is one start.
+      if (running.current.has(podId)) return;
+      running.current.add(podId);
+      setAsking(new Set(running.current));
       try {
         await (appId ? api.post(`/admin/apps/${appId}/activate`, { podId }) : api.post(`/admin/pods/${podId}/start`));
         await refresh(client);
       } catch (e) {
-        await refresh(client);
         if (e instanceof ApiError && e.code === 'needs_confirmation') {
           const { requestId, proposal } = e.details as { requestId: string; proposal: string[] };
           setAsk({ requestId, podId, appId, manual: true, proposal });
         } else toast.error(e);
+        await refresh(client);
       }
+      running.current.delete(podId);
+      setAsking(new Set(running.current));
     },
     [client, toast],
   );
@@ -81,8 +91,22 @@ export function AppState({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo(
-    () => ({ live, pulls, selected, select, ask, setAsk, leaving, setLeaving, palette, setPalette, start, stop }),
-    [live, pulls, selected, ask, leaving, palette, start, stop],
+    () => ({
+      live,
+      pulls,
+      selected,
+      select,
+      ask,
+      setAsk,
+      leaving,
+      setLeaving,
+      palette,
+      setPalette,
+      asking,
+      start,
+      stop,
+    }),
+    [live, pulls, selected, ask, leaving, palette, asking, start, stop],
   );
   return <Context value={value}>{children}</Context>;
 }

@@ -74,7 +74,7 @@ export function Models() {
                 </Empty>
               )
             ) : (
-              <ul className="list" aria-label={t.nav.models}>
+              <ul className="list flat" aria-label={t.nav.models}>
                 {data.models.map((x) => (
                   <li key={x.id}>
                     <div className="g">

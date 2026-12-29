@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { afterEach, expect, test } from 'vitest';
 import { adapters } from '../src/adapters/index.ts';
 import { createSimulatedProbe } from '../src/host/simulated.ts';
@@ -63,4 +64,21 @@ test('can crash a pod', async () => {
   rt.crash('p1', 137);
   expect(exits).toEqual([['p1', 137]]);
   expect((await rt.list())[0]).toMatchObject({ podId: 'p1', running: false });
+});
+
+test('a followed log stays open until the pod stops', async () => {
+  const sim = new SimulatedRuntime({ totalMB: 1000, loadMs: 0 });
+  const id = randomUUID();
+  await sim.start({ id, name: 'a', image: 'example/tool:1', models: [], adapter: 'generic', memoryMB: 1 } as never);
+  const lines: string[] = [];
+  let over = false;
+  const reading = (async () => {
+    for await (const l of sim.logs(id, { tail: 10, follow: true })) lines.push(l);
+    over = true;
+  })();
+  await expect.poll(() => lines.length).toBeGreaterThan(0);
+  expect(over).toBe(false);
+  await sim.stop(id);
+  await reading;
+  expect(over).toBe(true);
 });

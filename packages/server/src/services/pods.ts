@@ -202,6 +202,8 @@ export class PodService {
       icon: template.icon ?? null,
       adapter: template.adapter,
       env: maskEnv(env),
+      /** What it took over from its template, which may have changed since. */
+      template: { env: maskEnv(template.env), modelRoles: template.modelRoles ?? [], memoryMB: template.memoryMB },
       models: (await this.#models(row.id)).map(({ id, role, name }) => ({ id, role, name })),
     };
   }

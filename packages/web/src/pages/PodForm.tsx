@@ -3,11 +3,12 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useLocation, useSearchParams } from 'wouter';
 import { useI18n } from '../i18n/index.tsx';
+import { about } from '../lib/about.ts';
 import { api } from '../lib/api.ts';
-import { refresh, useApps, useModels, usePods, useTemplates } from '../lib/data.ts';
+import { refresh, together, useApps, useModels, usePods, useTemplates } from '../lib/data.ts';
 import type { App, Model, Pod, Template } from '../lib/types.ts';
 import { type Errors, validate } from '../lib/validate.ts';
-import { EnvEditor, envRow, toEnv } from '../ui/EnvEditor.tsx';
+import { EnvEditor, envProblems, envRow, toEnv } from '../ui/EnvEditor.tsx';
 import { Form, Section, showFirstError } from '../ui/Form.tsx';
 import { Button, ButtonLink, Empty, Field, Loaded, NumberInput, Select, Toggle } from '../ui/kit.tsx';
 import { Page } from '../ui/Shell.tsx';
@@ -23,8 +24,7 @@ export function PodPage({ id }: { id?: string }) {
   const [search] = useSearchParams();
   const app = id ? undefined : apps.data?.find((a) => a.id === search.get('app'));
   const pod = pods.data?.find((p) => p.id === id);
-  const all = [pods, templates, models, apps];
-  const query = { isPending: all.some((q) => q.isPending), error: all.find((q) => q.error)?.error ?? null };
+  const query = together(pods, templates, models, apps);
   return (
     <Page title={id ? t.pods.edit : t.pods.new}>
       <Loaded query={query}>
@@ -81,38 +81,38 @@ function PodForm({
   const [models, setModels] = useState(() => (pod?.models ?? []).map((m) => ({ modelId: m.id, role: m.role })));
   const [manual, setManual] = useState(pod ? pod.manualMB !== null : false);
   const template = templates.find((x) => x.id === templateId);
-  const [gb, setGb] = useState<number | null>(
-    Math.round(((pod?.manualMB ?? pod?.need.mb ?? template?.spec.memoryMB ?? 0) / 1024) * 10) / 10,
-  );
+  // An existing pod runs with its own copy of the template.
+  const base = pod?.template ?? template?.spec;
+  const [mb, setMb] = useState<number | null>(pod?.manualMB ?? pod?.need.mb ?? template?.spec.memoryMB ?? 0);
   const [guarded, setGuarded] = useState(pod?.protected ?? false);
-  const [idleMin, setIdleMin] = useState<number | null>((pod?.idleLimitSec ?? 600) / 60);
-  const [stopMin, setStopMin] = useState<number | null>(pod?.idleStopSec ? pod.idleStopSec / 60 : 30);
+  const [idle, setIdle] = useState<number | null>(pod?.idleLimitSec ?? 600);
+  const [stopAfter, setStopAfter] = useState<number | null>(pod?.idleStopSec ?? 1800);
   const [autoStop, setAutoStop] = useState(Boolean(pod?.idleStopSec));
   const [errors, setErrors] = useState<Errors>({});
   const [busy, setBusy] = useState(false);
 
   const running = pod !== undefined && pod.state !== 'stopped' && pod.state !== 'error';
   // A pod keeps the roles it was made with, even when its template is gone.
-  const roles = [...new Set([...(template?.spec.modelRoles ?? []), ...models.map((m) => m.role)])];
+  const roles = [...new Set([...(base?.modelRoles ?? []), ...models.map((m) => m.role)])];
   const files = models.reduce((sum, m) => sum + (library.find((x) => x.id === m.modelId)?.sizeBytes ?? 0), 0);
   // The same estimate the server makes.
-  const estimate = (template?.spec.memoryMB ?? 0) + Math.ceil((files * 1.08) / 1024 ** 2);
-  const inherited = template?.spec.env.filter((e) => !env.some((own) => own.name === e.name)) ?? [];
+  const estimate = (base?.memoryMB ?? 0) + Math.ceil((files * 1.08) / 1024 ** 2);
+  const inherited = base?.env.filter((e) => !env.some((own) => own.name === e.name)) ?? [];
 
   const save = async () => {
-    const seconds = (min: number | null) => (min === null ? Number.NaN : Math.round(min * 60));
     const patch = {
       name,
       protected: guarded,
-      idleLimitSec: seconds(idleMin),
-      idleStopSec: autoStop ? seconds(stopMin) : null,
-      manualMB: manual ? (gb === null ? Number.NaN : Math.round(gb * 1024)) : null,
+      idleLimitSec: idle ?? Number.NaN,
+      idleStopSec: autoStop ? (stopAfter ?? Number.NaN) : null,
+      manualMB: manual ? (mb ?? Number.NaN) : null,
     };
     // The template of an existing pod may be gone; it is not sent then.
     const known = templateId || '00000000-0000-4000-8000-000000000000';
     const checked = validate(PodSpec, { ...patch, templateId: known, env: toEnv(env), models }, t);
-    if ('errors' in checked) {
-      setErrors(checked.errors);
+    const moved = Object.keys(envProblems(env, t)).length > 0 && { env: t.invalid.env };
+    if ('errors' in checked || moved) {
+      setErrors({ ...('errors' in checked && checked.errors), ...moved });
       return showFirstError();
     }
     setErrors({});
@@ -153,17 +153,17 @@ function PodForm({
           {(p) => <input {...p} type="text" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />}
         </Field>
         {!pod && (
-          <Field label={t.podForm.template} hint={template?.spec.description} error={errors.templateId}>
+          <Field label={t.podForm.template} hint={template && about(template, t).text} error={errors.templateId}>
             {(p) => (
               <Select
                 {...p}
-                options={Object.fromEntries(templates.map((x) => [x.id, x.name]))}
+                options={Object.fromEntries(templates.map((x) => [x.id, about(x, t).name]))}
                 value={templateId}
                 onChange={(e) => {
                   setTemplateId(e.target.value);
                   const next = templates.find((x) => x.id === e.target.value);
                   setModels(models.filter((m) => next?.spec.modelRoles.includes(m.role)));
-                  if (!manual && next) setGb(Math.round((next.spec.memoryMB / 1024) * 10) / 10);
+                  if (!manual && next) setMb(next.spec.memoryMB);
                 }}
               />
             )}
@@ -238,12 +238,14 @@ function PodForm({
         <Toggle label={t.podForm.memoryManual} checked={manual} onChange={setManual} />
         {manual ? (
           <Field label={t.podForm.memory} error={errors.manualMB}>
-            {(p) => <NumberInput {...p} value={gb} onChange={setGb} min={0} step={0.5} unit="GB" />}
+            {(p) => <NumberInput {...p} value={mb} onChange={setMb} scale={1024} min={0} step={0.5} unit="GB" />}
           </Field>
         ) : (
           <p className="ro">
             {pod
-              ? `${f.gb(pod.need.mb)}, ${t.pods.source[pod.need.source]}`
+              ? configChanged
+                ? `${f.gb(estimate)}, ${t.pods.source.estimate}`
+                : `${f.gb(pod.need.mb)}, ${t.pods.source[pod.need.source]}`
               : `${f.gb(estimate)}, ${t.pods.source.estimate}`}
           </p>
         )}
@@ -251,12 +253,21 @@ function PodForm({
       <Section title={t.podForm.behaviour}>
         <Toggle label={t.podForm.protected} hint={t.podForm.protectedHint} checked={guarded} onChange={setGuarded} />
         <Field label={t.podForm.idleLimit} hint={t.podForm.idleLimitHint} error={errors.idleLimitSec}>
-          {(p) => <NumberInput {...p} value={idleMin} onChange={setIdleMin} min={0} unit={t.podForm.minutes} />}
+          {(p) => <NumberInput {...p} value={idle} onChange={setIdle} scale={60} min={0} unit={t.podForm.minutes} />}
         </Field>
         <Toggle label={t.podForm.idleStop} hint={t.podForm.idleStopHint} checked={autoStop} onChange={setAutoStop} />
         {autoStop && (
           <Field label={t.podForm.after} error={errors.idleStopSec}>
-            {(p) => <NumberInput {...p} value={stopMin} onChange={setStopMin} min={1} unit={t.podForm.minutes} />}
+            {(p) => (
+              <NumberInput
+                {...p}
+                value={stopAfter}
+                onChange={setStopAfter}
+                scale={60}
+                min={1}
+                unit={t.podForm.minutes}
+              />
+            )}
           </Field>
         )}
       </Section>

@@ -56,7 +56,7 @@ export function Metrics({ host }: { host: Host }) {
   const when = (at: number) => (range === '1h' ? f.time(at) : f.dateTime(at));
 
   return (
-    <section className="metrics-box" aria-label={t.nav.activity}>
+    <section className="metrics-box" aria-label={t.metric.title}>
       <fieldset className="seg ranges" aria-label={t.metric.range}>
         {(Object.keys(RANGES) as Range[]).map((r) => (
           <button key={r} type="button" aria-pressed={range === r} onClick={() => setRange(r)}>

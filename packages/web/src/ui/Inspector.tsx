@@ -13,7 +13,8 @@ import { PodAction } from './PodTable.tsx';
 import { useAppState } from './state.tsx';
 import { useToast } from './toast.tsx';
 
-export const podUrl = (port: number) => `${location.protocol}//${location.hostname}:${port}/`;
+/** Pod ports speak plain HTTP, also when Podkiln itself sits behind HTTPS. */
+export const podUrl = (port: number) => `http://${location.hostname}:${port}/`;
 
 export function Inspector({ podId }: { podId: string }) {
   const { t } = useI18n();
@@ -27,6 +28,18 @@ export function Inspector({ podId }: { podId: string }) {
   useEffect(() => {
     if (!pod && !isPending) select(null);
   }, [pod, isPending, select]);
+  const panel = useRef<HTMLElement>(null);
+  const there = pod !== undefined;
+  // Tells screen readers what opened, and gives the focus back afterwards.
+  useEffect(() => {
+    if (!there) return;
+    const before = document.activeElement;
+    panel.current?.focus({ preventScroll: true });
+    return () => {
+      if (before instanceof HTMLElement && (!document.activeElement || document.activeElement === document.body))
+        before.focus({ preventScroll: true });
+    };
+  }, [there]);
   if (!pod) return null;
 
   const stopped = pod.status === 'off' || pod.status === 'error';
@@ -51,7 +64,7 @@ export function Inspector({ podId }: { podId: string }) {
   };
 
   return (
-    <aside className="insp" aria-label={pod.name}>
+    <aside className="insp" aria-label={pod.name} ref={panel} tabIndex={-1}>
       <header>
         <Glyph icon={pod.icon} adapter={pod.adapter} color={pod.color} />
         <div>
@@ -88,7 +101,7 @@ export function Inspector({ podId }: { podId: string }) {
           <Details pod={pod} />
         </Tabs.Panel>
         <Tabs.Panel value="logs" className="ib">
-          <Logs key={pod.startedAt ?? pod.state} pod={pod} />
+          <Logs pod={pod} />
         </Tabs.Panel>
         <Tabs.Panel value="env" className="ib">
           <Env pod={pod} />
@@ -173,6 +186,7 @@ function Env({ pod }: { pod: PodView }) {
 }
 
 const MAX_LINES = 2000;
+let lineId = 0;
 
 function Logs({ pod }: { pod: PodView }) {
   const { t } = useI18n();
@@ -181,31 +195,53 @@ function Logs({ pod }: { pod: PodView }) {
   const box = useRef<HTMLPreElement>(null);
   const follow = useRef(true);
 
+  // Something runs or is about to, so a log that ends is followed by another one.
+  const live = pod.state === 'starting' || pod.state === 'ready' || pod.state === 'stopping';
+
   useEffect(() => {
     const abort = new AbortController();
-    let id = 0;
+    const { signal } = abort;
     let waiting: { id: number; text: string }[] = [];
+    let fresh = false;
     // Programs may write thousands of lines at once.
     const flush = setInterval(() => {
       if (waiting.length === 0) return;
       const add = waiting;
       waiting = [];
-      setLines((old) => [...old, ...add].slice(-MAX_LINES));
+      // A new connection tells everything again.
+      const replace = fresh;
+      fresh = false;
+      setLines((old) => (replace ? add : [...old, ...add]).slice(-MAX_LINES));
     }, 100);
     (async () => {
-      try {
-        const res = await request(`/admin/pods/${pod.id}/logs`, { signal: abort.signal });
-        if (res.body) for await (const line of sseLines(res.body)) waiting.push({ id: id++, text: String(line) });
-        setState('ended');
-      } catch {
-        if (!abort.signal.aborted) setState('failed');
+      while (!signal.aborted) {
+        let result: 'ended' | 'failed' = 'ended';
+        let first = true;
+        try {
+          const res = await request(`/admin/pods/${pod.id}/logs`, { signal });
+          setState('open');
+          if (res.body)
+            for await (const line of sseLines(res.body)) {
+              if (first) {
+                fresh = true;
+                waiting = [];
+              }
+              first = false;
+              waiting.push({ id: lineId++, text: String(line) });
+            }
+        } catch {
+          result = 'failed';
+        }
+        if (signal.aborted) return;
+        if (!live) return setState(result);
+        await new Promise((resolve) => setTimeout(resolve, 2000));
       }
     })();
     return () => {
       clearInterval(flush);
       abort.abort();
     };
-  }, [pod.id]);
+  }, [pod.id, live]);
 
   useEffect(() => {
     const scroller = box.current?.parentElement;
@@ -226,7 +262,8 @@ function Logs({ pod }: { pod: PodView }) {
         <span key={l.id}>{l.text}</span>
       ))}
       {state === 'failed' && <small className="bad">{t.common.failed}</small>}
-      {state === 'ended' && <small>{lines.length ? t.pods.logsEnded : t.pods.noLogs}</small>}
+      {state !== 'failed' && lines.length === 0 && <small>{t.pods.noLogs}</small>}
+      {state === 'ended' && lines.length > 0 && <small>{t.pods.logsEnded}</small>}
     </pre>
   );
 }

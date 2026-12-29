@@ -1,19 +1,40 @@
-import type { EnvVar } from '@podkiln/shared';
+import { EnvVar } from '@podkiln/shared';
 import { Plus, X } from 'lucide-react';
-import { useI18n } from '../i18n/index.tsx';
+import { type Messages, useI18n } from '../i18n/index.tsx';
 import type { MaskedEnvVar } from '../lib/types.ts';
 import { Button, IconButton, Select } from './kit.tsx';
 
-export type EnvRow = MaskedEnvVar & { key: string };
+export type EnvRow = MaskedEnvVar & {
+  key: string;
+  /** The name under which the server keeps a secret value for this row. */
+  kept: string | null;
+};
 let next = 0;
-export const envRow = (e: MaskedEnvVar): EnvRow => ({ ...e, key: `env-${next++}` });
+export const envRow = (e: MaskedEnvVar): EnvRow => ({
+  ...e,
+  key: `env-${next++}`,
+  kept: e.kind === 'secret' && e.set ? e.name : null,
+});
+const isKept = (r: EnvRow) => r.kind === 'secret' && r.kept !== null && r.name === r.kept;
 
-/** What the server expects. A stored secret nobody touched is sent without a value, which keeps it. */
+/** What the server expects. A secret without a new value is sent without one, which keeps a stored one. */
 export const toEnv = (rows: EnvRow[]): EnvVar[] =>
-  rows.map(({ name, kind, value, set }) => {
-    if (kind === 'secret' && !value) return set ? { name, kind } : { name, kind, value: '' };
-    return { name, kind, value: value ?? '' };
-  });
+  rows.map(({ name, kind, value }) =>
+    kind === 'secret' && !value ? { name, kind } : { name, kind, value: value ?? '' },
+  );
+
+/** What is wrong with which row. */
+export function envProblems(rows: EnvRow[], t: Messages): Record<string, string> {
+  const seen = new Set<string>();
+  const problems: Record<string, string> = {};
+  for (const r of rows) {
+    if (!EnvVar.safeParse({ name: r.name, kind: r.kind }).success || seen.has(r.name)) problems[r.key] = t.invalid.env;
+    // The server knows the value only under its old name, and nobody else knows it at all.
+    else if (r.kind === 'secret' && r.kept !== null && !isKept(r) && !r.value) problems[r.key] = t.invalid.secretMoved;
+    seen.add(r.name);
+  }
+  return problems;
+}
 
 export function EnvEditor({
   rows,
@@ -27,6 +48,7 @@ export function EnvEditor({
   error?: string | undefined;
 }) {
   const { t } = useI18n();
+  const problems = error ? envProblems(rows, t) : {};
   const change = (key: string, patch: Partial<EnvRow>) =>
     onChange(rows.map((r) => (r.key === key ? { ...r, ...patch } : r)));
   return (
@@ -35,6 +57,8 @@ export function EnvEditor({
       {rows.map((r) => (
         <div className="er" key={r.key}>
           <input
+            aria-invalid={Boolean(problems[r.key])}
+            aria-describedby={problems[r.key] && `${r.key}-problem`}
             type="text"
             className="mono"
             aria-label={t.env.name}
@@ -43,13 +67,13 @@ export function EnvEditor({
             disabled={disabled}
             spellCheck={false}
             autoCapitalize="off"
-            onChange={(e) => change(r.key, { name: e.target.value, set: false })}
+            onChange={(e) => change(r.key, { name: e.target.value })}
           />
           <input
             type={r.kind === 'secret' ? 'password' : 'text'}
             className="mono"
             aria-label={`${t.env.value} ${r.name}`}
-            placeholder={r.kind === 'secret' && r.set ? t.env.keep : t.env.value}
+            placeholder={isKept(r) ? t.env.keep : t.env.value}
             value={r.value ?? ''}
             disabled={disabled}
             spellCheck={false}
@@ -62,7 +86,7 @@ export function EnvEditor({
             options={t.env.kinds}
             value={r.kind}
             disabled={disabled}
-            onChange={(e) => change(r.key, { kind: e.target.value as EnvVar['kind'], set: false })}
+            onChange={(e) => change(r.key, { kind: e.target.value as EnvVar['kind'] })}
           />
           <IconButton
             icon={X}
@@ -70,9 +94,13 @@ export function EnvEditor({
             disabled={disabled}
             onClick={() => onChange(rows.filter((x) => x.key !== r.key))}
           />
+          {problems[r.key] && (
+            <small className="bad" id={`${r.key}-problem`}>
+              {problems[r.key]}
+            </small>
+          )}
         </div>
       ))}
-      {error && <small className="bad">{error}</small>}
       <Button
         small
         icon={Plus}

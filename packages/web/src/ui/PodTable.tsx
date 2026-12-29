@@ -1,29 +1,46 @@
+import { useState } from 'react';
 import { useI18n } from '../i18n/index.tsx';
 import type { PodView } from '../lib/data.ts';
 import { duration } from '../lib/format.ts';
-import { Button, Glyph, State, useStateNote } from './kit.tsx';
+import { Button, Confirm, Glyph, State, useStateNote } from './kit.tsx';
 import { useAppState } from './state.tsx';
 
 /** The one thing to do with a pod in its current state. */
 export function PodAction({ pod, small = false }: { pod: PodView; small?: boolean }) {
   const { t } = useI18n();
-  const { start, stop } = useAppState();
+  const { start, stop, asking } = useAppState();
+  const [sure, setSure] = useState(false);
   if (pod.status === 'off' || pod.status === 'error')
     return (
-      <Button small={small} onClick={() => start(pod.id)} aria-label={`${t.pods.start}: ${pod.name}`}>
+      <Button
+        small={small}
+        busy={asking.has(pod.id)}
+        onClick={() => start(pod.id)}
+        aria-label={`${t.pods.start}: ${pod.name}`}
+      >
         {t.pods.start}
       </Button>
     );
   const text = pod.status === 'queued' ? t.pods.withdraw : t.pods.stop;
   return (
-    <Button
-      small={small}
-      disabled={pod.status === 'stopping'}
-      onClick={() => stop(pod.id)}
-      aria-label={`${text}: ${pod.name}`}
-    >
-      {text}
-    </Button>
+    <>
+      <Button
+        small={small}
+        disabled={pod.status === 'stopping'}
+        onClick={() => (pod.status === 'busy' ? setSure(true) : stop(pod.id))}
+        aria-label={`${text}: ${pod.name}`}
+      >
+        {text}
+      </Button>
+      <Confirm
+        open={sure}
+        title={t.pods.stopTitle(pod.name)}
+        text={t.pods.stopText}
+        action={t.pods.stop}
+        onClose={() => setSure(false)}
+        onConfirm={() => stop(pod.id)}
+      />
+    </>
   );
 }
 

@@ -180,6 +180,13 @@ dt {
   padding: 10px 0;
 }
 
+.inside {
+  display: contents;
+}
+.inside[hidden] {
+  display: none;
+}
+
 /* Shell */
 .shell {
   display: grid;
@@ -1009,6 +1016,51 @@ time {
   background: var(--low);
 }
 
+.ref {
+  margin-top: 28px;
+  max-width: 880px;
+}
+.ref h2 {
+  margin-bottom: 8px;
+}
+.ref details {
+  border-top: 1px solid var(--l);
+}
+.ref summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  padding: 11px 0;
+  cursor: pointer;
+}
+.ref summary::marker {
+  content: "";
+}
+.ref summary span {
+  color: var(--mid);
+  flex: 1 1 260px;
+}
+.verb {
+  width: 52px;
+  font: 500 11px var(--mono);
+  color: var(--mid);
+}
+.ref details > div {
+  padding: 0 0 16px 64px;
+  color: var(--mid);
+}
+.ref pre {
+  margin-top: 6px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+.page > .secret {
+  max-width: 880px;
+  margin-top: 14px;
+}
+
 /* Apps */
 .app {
   min-width: 0;
@@ -1645,6 +1697,12 @@ pre small {
   gap: 8px;
   width: 100%;
 }
+.er > small {
+  grid-column: 1 / -1;
+}
+.insp:focus {
+  outline: 0;
+}
 .inherited {
   display: grid;
   gap: 2px;
@@ -1953,7 +2011,8 @@ pre small {
     margin-left: 44px;
     flex: 1;
   }
-  .list.tight > li {
+  .list.tight > li,
+  .list.flat > li {
     flex-wrap: nowrap;
   }
   .events span small {
@@ -2078,6 +2137,9 @@ pre small {
   }
   .bottom .b {
     flex: 1;
+  }
+  .ref details > div {
+    padding-left: 0;
   }
 }
 

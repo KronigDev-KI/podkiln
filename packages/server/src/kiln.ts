@@ -73,6 +73,7 @@ export async function createKiln(o: KilnOptions) {
   }
   async function tidy(): Promise<void> {
     await history.compact();
+    await audit.prune();
     const old = new Date(Date.now() - 30 * 86_400_000);
     const over = ['ready', 'failed', 'expired', 'cancelled'] as const;
     await o.db.delete(requests).where(and(lt(requests.updatedAt, old), inArray(requests.state, [...over])));

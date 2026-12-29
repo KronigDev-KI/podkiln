@@ -8,7 +8,7 @@ import { api } from '../lib/api.ts';
 import { refresh, useTemplates } from '../lib/data.ts';
 import type { Template } from '../lib/types.ts';
 import { type Errors, validate } from '../lib/validate.ts';
-import { EnvEditor, envRow, toEnv } from '../ui/EnvEditor.tsx';
+import { EnvEditor, envProblems, envRow, toEnv } from '../ui/EnvEditor.tsx';
 import { Form, Section, showFirstError } from '../ui/Form.tsx';
 import { Button, ButtonLink, Empty, Field, IconButton, Loaded, NumberInput, Select } from '../ui/kit.tsx';
 import { Page } from '../ui/Shell.tsx';
@@ -60,10 +60,10 @@ function TemplateForm({ template }: { template: Template | undefined }) {
   const [name, setName] = useState(template?.name ?? '');
   const [image, setImage] = useState(spec?.image ?? '');
   const [description, setDescription] = useState(spec?.description ?? '');
-  const [icon, setIcon] = useState(spec?.icon ?? 'box');
+  const [icon, setIcon] = useState(spec?.icon ?? '');
   const [adapter, setAdapter] = useState<AdapterName>(spec?.adapter ?? 'generic');
   const [gpu, setGpu] = useState<GpuProfile>(spec?.gpu ?? 'none');
-  const [gb, setGb] = useState<number | null>(spec ? Math.round((spec.memoryMB / 1024) * 100) / 100 : 4);
+  const [mb, setMb] = useState<number | null>(spec ? spec.memoryMB : 4096);
   const [roles, setRoles] = useState<ModelRole[]>(spec?.modelRoles ?? []);
   const [health, setHealth] = useState(spec?.healthPath ?? '');
   const [timeout, setTimeoutSec] = useState<number | null>(spec?.startTimeoutSec ?? 600);
@@ -74,14 +74,18 @@ function TemplateForm({ template }: { template: Template | undefined }) {
   const command = useRows((spec?.command ?? []).map((text) => ({ text })));
   const [errors, setErrors] = useState<Errors>({});
   const [busy, setBusy] = useState(false);
-  const icons: Record<string, string> = icon in c.icons ? c.icons : { ...c.icons, [icon]: icon };
+  const icons: Record<string, string> = {
+    '': c.iconAuto,
+    ...c.icons,
+    ...(icon && !(icon in c.icons) && { [icon]: icon }),
+  };
 
   const save = async () => {
     const input = {
       name,
       spec: {
         image: image.trim(),
-        icon,
+        ...(icon && { icon }),
         ...(description.trim() && { description: description.trim() }),
         ...(command.values.length > 0 && { command: command.values.map((x) => x.text) }),
         env: toEnv(env),
@@ -90,15 +94,16 @@ function TemplateForm({ template }: { template: Template | undefined }) {
         gpu,
         adapter,
         modelRoles: roles,
-        memoryMB: gb === null ? null : Math.round(gb * 1024),
+        memoryMB: mb,
         ...(health.trim() && { healthPath: health.trim() }),
         startTimeoutSec: timeout,
         graceSec: grace,
       },
     };
     const checked = validate(TemplateInput, input, t);
-    if ('errors' in checked) {
-      setErrors(checked.errors);
+    const moved = Object.keys(envProblems(env, t)).length > 0 && { env: t.invalid.env };
+    if ('errors' in checked || moved) {
+      setErrors({ ...('errors' in checked && checked.errors), ...moved });
       return showFirstError();
     }
     setErrors({});
@@ -172,7 +177,7 @@ function TemplateForm({ template }: { template: Template | undefined }) {
       <Section title={c.memory} lead={c.memoryHint}>
         <div className="two">
           <Field label={c.memory} error={errors['spec.memoryMB']}>
-            {(p) => <NumberInput {...p} value={gb} onChange={setGb} min={0} step={0.5} unit="GB" />}
+            {(p) => <NumberInput {...p} value={mb} onChange={setMb} scale={1024} min={0} step={0.5} unit="GB" />}
           </Field>
           <Field label={c.gpu}>
             {(p) => (

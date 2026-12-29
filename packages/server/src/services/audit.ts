@@ -23,6 +23,11 @@ export class AuditLog {
     await this.#db.insert(audit).values({ detail: {}, ...entry });
   }
 
+  /** A year is enough to look something up. */
+  async prune(now = Date.now()): Promise<void> {
+    await this.#db.delete(audit).where(lt(audit.at, new Date(now - 365 * 86_400_000)));
+  }
+
   list(limit = 100, beforeId?: number) {
     return this.#db
       .select()

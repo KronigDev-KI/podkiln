@@ -31,7 +31,7 @@ export function MemoryChip({ host, pods }: { host: Host; pods: PodView[] }) {
   const owner = useRef<Owner[]>([]);
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const loaded = useLoaded(host);
-  const { cols, rows, cellGB, count } = gridFor(machineMB(host.sample));
+  const { cols, rows, cellGB, count, cells: total } = gridFor(machineMB(host.sample));
 
   useEffect(() => {
     let gone = false;
@@ -40,7 +40,7 @@ export function MemoryChip({ host, pods }: { host: Host; pods: PodView[] }) {
     import('../scene/chip.ts')
       .then(({ Chip }) => {
         if (gone || !el) return;
-        chip.current = new Chip(el, { cols, rows, cellGB, count }, select);
+        chip.current = new Chip(el, { cols, rows, cellGB, count, cells: total }, select);
         setState('ready');
       })
       .catch((e) => {
@@ -52,7 +52,7 @@ export function MemoryChip({ host, pods }: { host: Host; pods: PodView[] }) {
       chip.current?.destroy();
       chip.current = null;
     };
-  }, [cols, rows, cellGB, count, select]);
+  }, [cols, rows, cellGB, count, total, select]);
 
   useEffect(() => {
     if (state !== 'ready') return;
@@ -61,11 +61,11 @@ export function MemoryChip({ host, pods }: { host: Host; pods: PodView[] }) {
       p.live ? [{ pod: p, live: p.live, cells: Math.max(1, Math.round(p.live.usedMB / cellMB)) }] : [],
     );
     const inUse = running.reduce((sum, r) => sum + r.cells, 0);
-    const reserved = Math.max(0, count - inUse - Math.floor(host.memory.freeMB / cellMB));
+    const reserved = Math.max(0, total - inUse - Math.floor(host.memory.freeMB / cellMB));
     owner.current = allocate(
       owner.current,
       running.map((r) => ({ id: r.pod.id, cells: r.cells })),
-      count - reserved,
+      total - reserved,
     );
     const named = new Set(largest(running, (r) => r.live.usedMB).shown.map((r) => r.pod.id));
     const next = ask && pods.find((p) => p.id === ask.podId);

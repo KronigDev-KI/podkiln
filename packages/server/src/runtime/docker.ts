@@ -5,6 +5,8 @@ import Docker from 'dockerode';
 import type { ResolvedPod, RunningContainer, Runtime } from './types.ts';
 
 const LABEL = 'io.podkiln.pod';
+/** Unpacking a large layer can be quiet for minutes. */
+const PULL_SILENCE_MS = 15 * 60_000;
 const PORT_LABEL = 'io.podkiln.port';
 
 const DEVICES: Record<ResolvedPod['gpu'], string[]> = {
@@ -19,6 +21,8 @@ export type DockerRuntimeOptions = {
   network: string;
   /** Host ids of the groups that own the GPU devices (video, render). */
   gpuGroups: string[];
+  /** How long Docker may take to answer a simple question. */
+  limitMs?: number;
 };
 
 const hasStatus = (e: unknown, ...codes: number[]) => codes.includes((e as { statusCode?: number }).statusCode ?? 0);
@@ -28,31 +32,33 @@ export class DockerRuntime implements Runtime {
   readonly #docker: Docker;
   readonly #network: string;
   readonly #gpuGroups: string[];
+  readonly #limitMs: number;
   readonly #removing = new Set<string>();
   readonly #exitListeners: ((podId: string, exitCode: number) => void)[] = [];
   #events: Readable | null = null;
   #closed = false;
 
-  constructor({ docker = new Docker(), network, gpuGroups }: DockerRuntimeOptions) {
+  constructor({ docker = new Docker(), network, gpuGroups, limitMs = 30_000 }: DockerRuntimeOptions) {
     this.#docker = docker;
     this.#network = network;
     this.#gpuGroups = gpuGroups;
+    this.#limitMs = limitMs;
   }
 
   /** Creates the pod network if needed and starts listening for container exits. */
   async init(): Promise<void> {
     try {
-      await this.#docker.getNetwork(this.#network).inspect();
+      await this.#within(this.#docker.getNetwork(this.#network).inspect());
     } catch (e) {
       if (!hasStatus(e, 404)) throw e;
-      await this.#docker.createNetwork({ Name: this.#network, Driver: 'bridge' });
+      await this.#within(this.#docker.createNetwork({ Name: this.#network, Driver: 'bridge' }));
     }
     await this.#listen();
   }
 
   async hasImage(image: string): Promise<boolean> {
     try {
-      await this.#docker.getImage(image).inspect();
+      await this.#within(this.#docker.getImage(image).inspect());
       return true;
     } catch (e) {
       if (hasStatus(e, 404)) return false;
@@ -63,13 +69,25 @@ export class DockerRuntime implements Runtime {
   async pull(image: string, onProgress: (percent: number) => void): Promise<void> {
     if (await this.hasImage(image)) return;
     try {
-      const stream = await this.#docker.pull(image);
+      const stream = (await this.#within(this.#docker.pull(image), PULL_SILENCE_MS)) as Readable;
       const layers = new Map<string, { current: number; total: number }>();
       let shown = 0;
       await new Promise<void>((resolve, reject) => {
+        const silent = () => stream.destroy(new Error('the download stopped'));
+        let timer = setTimeout(silent, PULL_SILENCE_MS);
+        stream.on('data', () => {
+          clearTimeout(timer);
+          timer = setTimeout(silent, PULL_SILENCE_MS);
+        });
+        stream.once('close', () => clearTimeout(timer));
+        stream.once('error', reject);
         this.#docker.modem.followProgress(
           stream,
-          (err: Error | null) => (err ? reject(err) : resolve()),
+          (err: Error | null) => {
+            clearTimeout(timer);
+            if (err) reject(err);
+            else resolve();
+          },
           (e: { id?: string; status?: string; progressDetail?: { current?: number; total?: number } }) => {
             if (!e.id || e.status !== 'Downloading' || !e.progressDetail?.total) return;
             layers.set(e.id, { current: e.progressDetail.current ?? 0, total: e.progressDetail.total });
@@ -110,16 +128,19 @@ export class DockerRuntime implements Runtime {
   async start(pod: ResolvedPod): Promise<{ containerId: string; address: string }> {
     await this.stop(pod.id, 0);
     await Promise.all(pod.volumes.map((v) => makeFolder(v.host)));
-    const container = await this.#docker.createContainer({
-      name: hostname(pod.id),
-      Hostname: hostname(pod.id),
-      Image: pod.image,
-      ...(pod.command && { Cmd: pod.command }),
-      Env: Object.entries(pod.env).map(([k, v]) => `${k}=${v}`),
-      Labels: { [LABEL]: pod.id, [PORT_LABEL]: String(pod.containerPort) },
-      HostConfig: this.hostConfig(pod),
-    });
-    await container.start();
+    const container = await this.#within(
+      this.#docker.createContainer({
+        name: hostname(pod.id),
+        Hostname: hostname(pod.id),
+        Image: pod.image,
+        ...(pod.command && { Cmd: pod.command }),
+        Env: Object.entries(pod.env).map(([k, v]) => `${k}=${v}`),
+        Labels: { [LABEL]: pod.id, [PORT_LABEL]: String(pod.containerPort) },
+        HostConfig: this.hostConfig(pod),
+      }),
+      2 * this.#limitMs,
+    );
+    await this.#within(container.start(), 4 * this.#limitMs);
     return { containerId: container.id, address: `http://${hostname(pod.id)}:${pod.containerPort}` };
   }
 
@@ -130,8 +151,11 @@ export class DockerRuntime implements Runtime {
         this.#removing.add(Id);
         const container = this.#docker.getContainer(Id);
         try {
-          if (graceSec > 0) await container.stop({ t: graceSec }).catch(ignore(304, 404));
-          await container.remove({ force: true, v: true }).catch(ignore(404, 409));
+          if (graceSec > 0)
+            await this.#within(container.stop({ t: graceSec }), graceSec * 1000 + this.#limitMs).catch(
+              ignore(304, 404),
+            );
+          await this.#within(container.remove({ force: true, v: true }), 2 * this.#limitMs).catch(ignore(404, 409));
         } catch (e) {
           this.#removing.delete(Id);
           throw e;
@@ -141,7 +165,7 @@ export class DockerRuntime implements Runtime {
   }
 
   async list(): Promise<RunningContainer[]> {
-    const all = await this.#docker.listContainers({ all: true, filters: { label: [LABEL] } });
+    const all = await this.#within(this.#docker.listContainers({ all: true, filters: { label: [LABEL] } }));
     return all.map((c) => {
       const podId = c.Labels[LABEL] ?? '';
       return {
@@ -159,10 +183,10 @@ export class DockerRuntime implements Runtime {
     const container = this.#docker.getContainer(found.Id);
     const base = { stdout: true, stderr: true, tail: opts.tail };
     if (!opts.follow) {
-      yield* lines([await container.logs({ ...base, follow: false })]);
+      yield* lines([await this.#within(container.logs({ ...base, follow: false }))]);
       return;
     }
-    const stream = (await container.logs({ ...base, follow: true })) as Readable;
+    const stream = (await this.#within(container.logs({ ...base, follow: true }))) as Readable;
     const stop = () => stream.destroy();
     opts.signal?.addEventListener('abort', stop, { once: true });
     try {
@@ -178,7 +202,7 @@ export class DockerRuntime implements Runtime {
   async stats(podId: string): Promise<{ cpuPct: number; memMB: number }> {
     const [found] = await this.#find(podId);
     if (!found) return { cpuPct: 0, memMB: 0 };
-    const s = await this.#docker.getContainer(found.Id).stats({ stream: false });
+    const s = await this.#within(this.#docker.getContainer(found.Id).stats({ stream: false }));
     const cpu = s.cpu_stats.cpu_usage.total_usage - s.precpu_stats.cpu_usage.total_usage;
     const system = s.cpu_stats.system_cpu_usage - s.precpu_stats.system_cpu_usage;
     const cache = s.memory_stats.stats?.inactive_file ?? 0;
@@ -198,7 +222,18 @@ export class DockerRuntime implements Runtime {
   }
 
   #find(podId: string) {
-    return this.#docker.listContainers({ all: true, filters: { label: [`${LABEL}=${podId}`] } });
+    return this.#within(this.#docker.listContainers({ all: true, filters: { label: [`${LABEL}=${podId}`] } }));
+  }
+
+  /** A Docker that hangs must not hang Podkiln with it. */
+  async #within<T>(work: Promise<T>, ms = this.#limitMs): Promise<T> {
+    const { promise, reject } = Promise.withResolvers<never>();
+    const timer = setTimeout(() => reject(new Error(`Docker did not answer within ${Math.round(ms / 1000)} s`)), ms);
+    try {
+      return await Promise.race([work, promise]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async #listen(): Promise<void> {

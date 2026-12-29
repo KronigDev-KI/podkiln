@@ -121,7 +121,7 @@ export class Chip {
     rim.position.set(9, 5, 6);
     scene.add(key, rim);
 
-    const count = grid.count;
+    const count = grid.cells;
     const geometry = new RoundedBoxGeometry(0.965, 0.5, 0.965, 3, 0.035);
     this.#aCol = new InstancedBufferAttribute(new Float32Array(count * 3), 3);
     this.#aSt = new InstancedBufferAttribute(new Float32Array(count * 4), 4);

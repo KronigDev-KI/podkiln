@@ -176,3 +176,20 @@ describe('checkMount', () => {
     await expect(check(`${join(dir, 'root')}-evil`)).rejects.toMatchObject({ code: 'path_not_allowed' });
   });
 });
+
+describe('a Docker that does not answer', () => {
+  const silent = new DockerRuntime({
+    docker: {
+      listContainers: () => new Promise(() => {}),
+      getImage: () => ({ inspect: () => new Promise(() => {}) }),
+    } as never,
+    network,
+    gpuGroups: [],
+    limitMs: 20,
+  });
+  test('is an error after a while, not an endless wait', async () => {
+    await expect(silent.list()).rejects.toThrow(/did not answer/);
+    await expect(silent.stop(randomUUID(), 0)).rejects.toThrow(/did not answer/);
+    await expect(silent.hasImage(IMAGE)).rejects.toThrow(/did not answer/);
+  });
+});

@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { useLocation } from 'wouter';
 import { useI18n } from '../i18n/index.tsx';
 import { api } from '../lib/api.ts';
-import { type PodView, refresh, useApps, usePodViews } from '../lib/data.ts';
+import { type PodView, refresh, together, useApps, usePodViews } from '../lib/data.ts';
 import type { App } from '../lib/types.ts';
 import { type Errors, validate } from '../lib/validate.ts';
 import { Form, Section, showFirstError } from '../ui/Form.tsx';
@@ -33,7 +33,7 @@ export function AppPage({ id }: { id?: string }) {
   const app = apps.data?.find((a) => a.id === id);
   return (
     <Page title={id ? t.apps.edit : t.apps.new}>
-      <Loaded query={{ isPending: apps.isPending || pods.isPending, error: apps.error ?? pods.error }}>
+      <Loaded query={together(apps, pods)}>
         {id && !app ? (
           <Empty title={t.errors.app_not_found} lead={t.common.notFound}>
             <ButtonLink href="/apps">{t.nav.apps}</ButtonLink>

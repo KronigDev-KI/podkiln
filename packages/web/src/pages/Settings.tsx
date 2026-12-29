@@ -1,7 +1,7 @@
 import { Dialog } from '@base-ui/react/dialog';
 import { type Policy, Settings as Schema } from '@podkiln/shared';
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowUpRight, LogOut, Plus, Trash2 } from 'lucide-react';
+import { BookOpen, LogOut, Plus, Trash2 } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 import { useI18n } from '../i18n/index.tsx';
 import { api } from '../lib/api.ts';
@@ -9,7 +9,7 @@ import { refresh, useApps, useKeys, useModels, useSettings } from '../lib/data.t
 import type { ApiKey } from '../lib/types.ts';
 import { type Errors, validate } from '../lib/validate.ts';
 import { Section, showFirstError } from '../ui/Form.tsx';
-import { Button, Confirm, CopyButton, Field, IconButton, Loaded, NumberInput, Select } from '../ui/kit.tsx';
+import { Button, ButtonLink, Confirm, CopyButton, Field, IconButton, Loaded, NumberInput, Select } from '../ui/kit.tsx';
 import { Page } from '../ui/Shell.tsx';
 import { useToast } from '../ui/toast.tsx';
 
@@ -41,8 +41,9 @@ function General({ value }: { value: Schema }) {
         <NumberInput
           {...p}
           min={0}
-          value={draft[key] === null ? null : Number(draft[key]) / 60}
-          onChange={(min) => set(key)(min === null ? null : Math.round(min * 60))}
+          value={draft[key] === null ? null : Number(draft[key])}
+          onChange={set(key)}
+          scale={60}
           unit={t.podForm.minutes}
         />
       )}
@@ -92,8 +93,9 @@ function General({ value }: { value: Schema }) {
               {...p}
               min={0}
               step={0.5}
-              value={draft.reserveMB === null ? null : Number(draft.reserveMB) / 1024}
-              onChange={(gb) => set('reserveMB')(gb === null ? null : Math.round(gb * 1024))}
+              value={draft.reserveMB === null ? null : Number(draft.reserveMB)}
+              onChange={set('reserveMB')}
+              scale={1024}
               unit="GB"
             />
           )}
@@ -216,10 +218,9 @@ function Keys() {
         <Button icon={Plus} onClick={() => setOpen(true)}>
           {s.newKey}
         </Button>
-        <a className="b ghost" href="/api/openapi.json" target="_blank" rel="noreferrer">
-          <span>{s.apiDocs}</span>
-          <ArrowUpRight className="ic" aria-hidden />
-        </a>
+        <ButtonLink href="/reference" icon={BookOpen} kind="ghost">
+          {s.apiDocs}
+        </ButtonLink>
       </div>
       {open && <NewKey onClose={() => setOpen(false)} />}
       <Confirm

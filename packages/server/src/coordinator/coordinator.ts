@@ -34,6 +34,8 @@ export type StartRequest = {
 };
 
 type OpenRequest = StartRequest & {
+  /** Rises with every choice of a pod for an app; null when nothing was chosen. */
+  choice: number | null;
   actor: string;
   waiters: number;
   /** Callers that got this wake request and are about to wait for it. */
@@ -94,6 +96,9 @@ export class Coordinator {
   readonly #d: CoordinatorDeps;
   readonly #live = new Map<string, Live>();
   readonly #open = new Map<string, OpenRequest>();
+  /** The newest choice per app, so an older one that had to wait does not undo it. */
+  readonly #chosen = new Map<string, number>();
+  #choices = 0;
   /** Decided, but not in the database yet. */
   readonly #settling = new Map<string, StartRequest>();
   #queue: Promise<unknown> = Promise.resolve();
@@ -174,8 +179,8 @@ export class Coordinator {
   async request(input: StartInput): Promise<StartRequest> {
     const row = await this.#d.pods.row(input.podId);
     const app = input.appId ? await this.#d.apps.get(input.appId) : null;
-    // A wake asks for the pod that is selected already; selecting it again could undo a switch.
-    if (app && input.origin !== 'wake') await this.#d.apps.select(app.id, row.id);
+    if (app && !app.podIds.includes(row.id))
+      throw new PodkilnError('pod_not_allowed', 'This app may not use that pod', { podId: row.id });
     const { apiExpirySec } = await this.#d.settings.get();
     return this.#decide(async () => {
       if (input.origin === 'wake') {
@@ -185,6 +190,16 @@ export class Coordinator {
         if (same) {
           same.joining++;
           return view(same);
+        }
+      }
+      if (input.origin === 'manual') {
+        // A second click, or a page that was loaded again, continues with the same question.
+        const same = [...this.#open.values()].find(
+          (r) => r.origin === 'manual' && r.podId === row.id && r.appId === (app?.id ?? null),
+        );
+        if (same) {
+          await this.#evaluate(same);
+          return this.#open.has(same.id) ? view(same) : this.get(same.id);
         }
       }
       const expiresAt = input.origin === 'wake' ? null : new Date(this.#d.now() + apiExpirySec * 1000);
@@ -212,7 +227,9 @@ export class Coordinator {
         blockers: [],
         error: null,
         expiresAt,
-        actor: app ? `app:${app.slug}` : 'user',
+        actor: app && input.origin !== 'manual' ? `app:${app.slug}` : 'user',
+        // A wake asks for the pod that is selected already; selecting it again could undo a switch.
+        choice: app && input.origin !== 'wake' ? ++this.#choices : null,
         waiters: 0,
         joining: input.origin === 'wake' ? 1 : 0,
         agreed: null,
@@ -222,6 +239,7 @@ export class Coordinator {
         settled,
       };
       this.#open.set(r.id, r);
+      if (r.appId && r.choice !== null) this.#chosen.set(r.appId, r.choice);
       try {
         await this.#evaluate(r);
       } catch (e) {
@@ -423,6 +441,7 @@ export class Coordinator {
   async #evaluate(r: OpenRequest, knownBusy?: Set<string>): Promise<void> {
     const { pods, apps, settings, probe, activity } = this.#d;
     const current = this.#live.get(r.podId);
+    if (current?.state === 'ready' || current?.state === 'starting') await this.#select(r);
     if (current?.state === 'ready') return this.#settle(r, 'ready', null);
     if (current?.state === 'starting') return this.#update(r, { state: 'starting', proposal: [], blockers: [] });
     if (current) return; // still stopping; the next look decides
@@ -521,6 +540,7 @@ export class Coordinator {
     const spares = r.policy === 'rule' && !r.agreed;
     if (spares && stop.some((id) => this.#d.activity.inFlight(id) > 0)) return this.#evaluate(r);
 
+    await this.#select(r);
     const live = this.#addLive(pod, claimMB);
     const stops = stop.map((id) => this.#stop(id, r.actor, { madeRoomFor: podName }));
     for (const s of stops) s.catch(() => {}); // awaited in #bringUp
@@ -528,6 +548,15 @@ export class Coordinator {
     await this.#update(r, { state: 'starting', proposal: [], blockers: [] });
     await this.#note({ actor: r.actor, action: 'pod.start', podId: pod.id, podName, appId: r.appId });
     live.starting = this.#bringUp(live, stops).catch((e) => this.#startFailed(live, e));
+  }
+
+  /** Points the app at its new pod. Not before that pod really starts, or a cancelled switch would cut the app off. */
+  async #select(r: OpenRequest): Promise<void> {
+    if (!r.appId || r.choice === null) return;
+    const newest = this.#chosen.get(r.appId) === r.choice;
+    r.choice = null;
+    // The app may be gone or may have lost the pod while the request waited.
+    if (newest) await this.#d.apps.select(r.appId, r.podId).catch(() => {});
   }
 
   /** A wrong name or a long download should not cost anybody their running pod. */
@@ -748,6 +777,7 @@ export class Coordinator {
     if (!isOpen(r.state)) return;
     r.state = state;
     r.error = error;
+    if (r.appId && r.choice !== null && this.#chosen.get(r.appId) === r.choice) this.#chosen.delete(r.appId);
     this.#open.delete(r.id);
     this.#settling.set(r.id, view(r));
     await this.#save(`request:${r.id}`, async () => {

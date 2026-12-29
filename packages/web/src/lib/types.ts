@@ -31,6 +31,8 @@ export type Pod = {
   adapter: AdapterName;
   env: MaskedEnvVar[];
   models: { id: string; role: ModelRole; name: string }[];
+  /** What the pod took over from its template. */
+  template: { env: MaskedEnvVar[]; modelRoles: ModelRole[]; memoryMB: number };
 };
 export type App = {
   id: string;
@@ -59,6 +61,7 @@ export type Sample = {
   };
   gpu: { name: string; utilPct: number | null; tempC: number | null; powerW: number | null };
   cpuPct: number | null;
+  disks: { path: string; totalMB: number; freeMB: number }[];
 };
 export type LivePod = {
   podId: string;

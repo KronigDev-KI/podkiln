@@ -85,8 +85,11 @@ export class SimulatedRuntime implements Runtime, SimulatedMachine {
     }));
   }
 
-  async *logs(podId: string, opts: { tail: number }): AsyncGenerator<string> {
-    yield* this.#pods.get(podId)?.logs.slice(-opts.tail) ?? [];
+  async *logs(podId: string, opts: { tail: number; follow?: boolean; signal?: AbortSignal }): AsyncGenerator<string> {
+    const sim = this.#pods.get(podId);
+    if (!sim) return;
+    yield* sim.logs.slice(-opts.tail);
+    while (opts.follow && sim.running && !opts.signal?.aborted) await sleep(100);
   }
 
   async stats(podId: string) {

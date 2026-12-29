@@ -72,6 +72,8 @@ function Side() {
     );
   };
   const gpu = host?.sample.gpu;
+  // Folders often share a disk; the fullest one is the one that matters.
+  const free = host?.sample.disks.length ? Math.min(...host.sample.disks.map((d) => d.freeMB)) : null;
   return (
     <aside className="side">
       <Link href="/" className="brand">
@@ -110,6 +112,14 @@ function Side() {
             <dt>{t.metric.power}</dt>
             <dd>{f.num(gpu?.powerW)} W</dd>
           </div>
+          <div>
+            <dt>{t.metric.cpu}</dt>
+            <dd>{f.num(host?.sample.cpuPct)} %</dd>
+          </div>
+          <div>
+            <dt>{t.metric.disk}</dt>
+            <dd>{f.bytes(free === null ? null : free * 1024 ** 2)}</dd>
+          </div>
         </dl>
       </div>
     </aside>
@@ -119,25 +129,39 @@ function Side() {
 /** Questions that came from apps, on whatever page the user is. */
 function Questions() {
   const { t } = useI18n();
-  const { ask, setAsk } = useAppState();
+  const { ask, setAsk, asking } = useAppState();
   const { data: requests } = useRequests();
   const { data: pods } = usePods();
   const { data: apps } = useApps();
   const open = requests?.filter(
-    (r) => r.state === 'needs_confirmation' && r.origin !== 'manual' && r.id !== ask?.requestId,
+    (r) =>
+      r.state === 'needs_confirmation' &&
+      r.id !== ask?.requestId &&
+      // Its dialog is about to open.
+      !(r.origin === 'manual' && asking.has(r.podId)),
   );
   return open?.map((r) => (
     <div className="notice" role="status" key={r.id}>
       <p>
-        {t.ask.waiting(
-          apps?.find((a) => a.id === r.appId)?.name ?? t.activity.app,
-          pods?.find((p) => p.id === r.podId)?.name ?? t.pods.pod,
-        )}
+        {r.origin === 'manual'
+          ? t.ask.needsRoom(pods?.find((p) => p.id === r.podId)?.name ?? t.pods.pod)
+          : t.ask.waiting(
+              apps?.find((a) => a.id === r.appId)?.name ?? t.activity.app,
+              pods?.find((p) => p.id === r.podId)?.name ?? t.pods.pod,
+            )}
       </p>
       <Button
         small
         kind="primary"
-        onClick={() => setAsk({ requestId: r.id, podId: r.podId, appId: r.appId, manual: false, proposal: r.proposal })}
+        onClick={() =>
+          setAsk({
+            requestId: r.id,
+            podId: r.podId,
+            appId: r.appId,
+            manual: r.origin === 'manual',
+            proposal: r.proposal,
+          })
+        }
       >
         {t.ask.decide}
       </Button>

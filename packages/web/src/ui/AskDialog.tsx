@@ -38,7 +38,11 @@ export function AskDialog({ ask }: { ask: Ask }) {
       list.filter((p): p is PodView & { live: NonNullable<PodView['live']> } => p.live !== null && p.id !== ask.podId),
     [list, ask.podId],
   );
-  const stop = useMemo(() => new Set(running.filter((p) => chosen.has(p.id)).map((p) => p.id)), [running, chosen]);
+  // Only what runs can be stopped; a pod that is stopping already frees its memory by itself.
+  const stop = useMemo(
+    () => new Set(running.filter((p) => chosen.has(p.id) && p.state === 'ready').map((p) => p.id)),
+    [running, chosen],
+  );
   useEffect(() => {
     setLeaving(stop);
     return () => setLeaving(new Set());
@@ -133,7 +137,7 @@ export function AskDialog({ ask }: { ask: Ask }) {
                   <input
                     type="checkbox"
                     checked={stop.has(p.id)}
-                    disabled={p.status !== 'busy' && p.status !== 'idle'}
+                    disabled={p.state !== 'ready'}
                     onChange={(e) => {
                       const next = new Set(chosen);
                       if (e.target.checked) next.add(p.id);

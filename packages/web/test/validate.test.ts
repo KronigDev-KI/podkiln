@@ -1,9 +1,10 @@
 import { AppSpec, TemplateInput } from '@podkiln/shared';
 import { expect, test } from 'vitest';
+import { builtins } from '../../server/src/templates/builtin.ts';
 import { en } from '../src/i18n/en.ts';
 import { validate } from '../src/lib/validate.ts';
 import { slugOf } from '../src/pages/AppForm.tsx';
-import { envRow, toEnv } from '../src/ui/EnvEditor.tsx';
+import { envProblems, envRow, toEnv } from '../src/ui/EnvEditor.tsx';
 
 test('problems are named at their field, in words', () => {
   const spec = { image: 'no-tag', ports: [{ container: null }], env: [{ name: '1', kind: 'plain', value: '' }] };
@@ -29,6 +30,30 @@ test('a stored secret nobody touched is sent without a value, so the server keep
     { name: 'TOKEN', kind: 'secret', value: 'new' },
   ]);
   expect(toEnv([envRow({ name: 'A', kind: 'plain' })])).toEqual([{ name: 'A', kind: 'plain', value: '' }]);
+});
+
+test('a secret survives a name that was changed and changed back, and is never emptied silently', () => {
+  const row = envRow({ name: 'TOKEN', kind: 'secret', set: true });
+  expect(envProblems([{ ...row, name: 'TOKE' }], en)).toEqual({ [row.key]: en.invalid.secretMoved });
+  expect(envProblems([{ ...row, name: 'TOKE', value: 'new' }], en)).toEqual({});
+  expect(envProblems([row], en)).toEqual({});
+  expect(toEnv([{ ...row, kind: 'secret', name: 'TOKEN' }])).toEqual([{ name: 'TOKEN', kind: 'secret' }]);
+  // A new secret without a value is allowed; whoever makes a pod fills it in.
+  const fresh = envRow({ name: 'KEY', kind: 'secret', value: '' });
+  expect(envProblems([fresh], en)).toEqual({});
+  expect(toEnv([fresh])).toEqual([{ name: 'KEY', kind: 'secret' }]);
+});
+
+test('the row with the problem is the one that is marked', () => {
+  const rows = ['OK', '1BAD', 'TWICE', 'TWICE'].map((name) => envRow({ name, kind: 'plain', value: '' }));
+  expect(envProblems(rows, en)).toEqual({ [rows[1]?.key ?? '']: en.invalid.env, [rows[3]?.key ?? '']: en.invalid.env });
+});
+
+test('the included templates are described in both languages', () => {
+  for (const b of builtins) {
+    expect(en.builtins).toHaveProperty(b.key);
+    expect(en.builtins[b.key as keyof typeof en.builtins]).toEqual({ name: b.name, text: b.spec.description });
+  }
 });
 
 test('names become short names', () => {

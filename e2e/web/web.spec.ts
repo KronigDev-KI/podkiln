@@ -30,7 +30,9 @@ const PAGES = [
   '/activity',
   '/templates',
   '/templates/new',
+  '/models',
   '/settings',
+  '/reference',
 ];
 const RUNNING = ['Cinder 70B', 'Coder 32B', 'Image Studio'];
 
@@ -71,6 +73,7 @@ test('every page fits the screen and speaks the language of the browser', async 
   for (const path of PAGES) {
     await page.goto(path);
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    await expect(page.locator('.wait')).toHaveCount(0);
     await expect(page.locator('html')).toHaveAttribute('lang', locale?.slice(0, 2) ?? '');
     const over = await page.locator('.scroll').evaluate((e) => e.scrollWidth - e.clientWidth);
     expect(over, path).toBe(0);
@@ -117,7 +120,11 @@ test('switching the model of an app asks as well', async ({ page, t }) => {
   await page.goto('/apps');
   await page.getByRole('button', { name: `${t.apps.model}: Image Studio` }).click();
   await page.getByRole('menuitem', { name: /Video Studio/ }).click();
-  await expect(page.getByRole('dialog', { name: /Video Studio/ })).toContainText(t.ask.confirm);
+  const dialog = page.getByRole('dialog', { name: /Video Studio/ });
+  await expect(dialog).toContainText(t.ask.confirm);
+  await dialog.getByRole('button', { name: t.common.cancel }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('button', { name: `${t.apps.model}: Image Studio` })).toBeVisible();
 });
 
 test('a pod shows its facts, log and variables', async ({ page, t }) => {
@@ -169,7 +176,125 @@ test('the server going away is said, and coming back is noticed', async ({ page,
   await expect(page.getByText(t.common.lost)).toBeHidden({ timeout: 25_000 });
 });
 
-test('after the session ends, signing in leads back to the same page', async ({ browser, t, locale, viewport }) => {
+test('a session that ends while a form is open costs nothing that was typed', async ({ page, t }) => {
+  await page.goto('/templates/new');
+  await page.getByLabel(t.common.name, { exact: true }).first().fill('Half finished');
+  await page.context().clearCookies();
+  await page.getByLabel(t.auth.password).fill(PASSWORD);
+  await page.getByRole('button', { name: t.auth.signIn }).click();
+  await expect(page.getByLabel(t.common.name, { exact: true }).first()).toHaveValue('Half finished');
+});
+
+test('a server that is away for a moment does not take the form with it', async ({ page, t }) => {
+  await page.goto('/templates/new');
+  await page.getByLabel(t.common.name, { exact: true }).first().fill('Half finished');
+  await page.route('**/api/admin/templates', (r) => r.abort());
+  await page.waitForTimeout(2500);
+  const failed = page.waitForEvent('requestfailed');
+  await page.evaluate("window.dispatchEvent(new Event('visibilitychange'))");
+  await failed;
+  await page.waitForTimeout(2500);
+  await expect(page.getByLabel(t.common.name, { exact: true }).first()).toHaveValue('Half finished');
+});
+
+test('an open page notices that a pod begins to work', async ({ page, t }) => {
+  await page.goto('/pods');
+  await expect(row(page, 'Image Studio')).toContainText(t.state.idle);
+  await page.waitForTimeout(5000);
+  const { port } = (await api(page, 'GET', '/pods')).find((p: { name: string }) => p.name === 'Image Studio');
+  const work = [0, 1, 2].map(() => page.request.post(`http://127.0.0.1:${port}/prompt`, { data: {} }));
+  for (const res of await Promise.all(work)) expect(res.ok()).toBe(true);
+  await expect(row(page, 'Image Studio')).toContainText(t.state.busy, { timeout: 5500 });
+});
+
+test('a question that lost its dialog is still there after loading the page again', async ({ page, t }) => {
+  await askForVideo(page, t);
+  await page.reload();
+  await page.getByRole('button', { name: t.ask.decide }).click();
+  const dialog = page.getByRole('dialog', { name: /Video Studio/ });
+  await dialog.getByRole('button', { name: t.common.cancel }).click();
+  await expect(page.getByRole('button', { name: t.ask.decide })).toHaveCount(0);
+  expect(await api(page, 'GET', '/requests')).toEqual([]);
+});
+
+test('an open log follows the pod into its next run', async ({ page, t }) => {
+  // It ran before, as most pods did.
+  const coder = async () => (await pods(page)).find((p) => p.name === 'Coder 8B');
+  await api(page, 'POST', `/pods/${(await coder())?.id}/start`, {});
+  await expect.poll(async () => (await coder())?.state).toBe('ready');
+  await api(page, 'POST', `/pods/${(await coder())?.id}/stop`);
+  await page.goto('/pods');
+  await row(page, 'Coder 8B')
+    .getByRole('button', { name: /Coder 8B/ })
+    .first()
+    .click();
+  await page.getByRole('tab', { name: t.pods.logs }).click();
+  const log = page.getByRole('tabpanel', { name: t.pods.logs });
+  await expect(log).toContainText(t.pods.noLogs);
+  const { id } = (await pods(page)).find((p) => p.name === 'Coder 8B') ?? { id: '' };
+  await api(page, 'POST', `/pods/${id}/start`, {});
+  await expect(log).toContainText('Simulated start', { timeout: 6000 });
+});
+
+test('numbers stay as they were typed', async ({ page, t }) => {
+  await page.goto('/settings');
+  const reserve = page.getByLabel(t.settings.reserve);
+  await reserve.fill('');
+  await reserve.pressSequentially('7.3');
+  await expect(reserve).toHaveValue('7.3');
+  await page.getByRole('button', { name: t.common.save, exact: true }).first().click();
+  await expect(page.getByText(t.common.saved, { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(reserve).toHaveValue('7.3');
+  const settings = await api(page, 'GET', '/settings');
+  await api(page, 'PUT', '/settings', { ...settings, reserveMB: 8192 });
+});
+
+test('a model is found, downloaded, offered to a pod and deleted', async ({ page, t }) => {
+  await page.goto('/models');
+  await expect(page.getByText('text/Cinder-70B-Q4_K_M.gguf')).toBeVisible();
+  await page.getByRole('button', { name: t.models.add }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel(t.models.address).fill('someone/cinder');
+  await dialog.getByRole('button', { name: t.common.search }).click();
+  await dialog.getByRole('radio', { name: /mmproj-Cinder/ }).check();
+  await expect(dialog.getByLabel(t.models.folder)).toHaveValue('mmproj');
+  await dialog.getByRole('button', { name: t.models.load, exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('progressbar', { name: 'mmproj-Cinder-8B-f16' })).toBeVisible();
+  await expect(page.getByText('mmproj/mmproj-Cinder-8B-f16.gguf')).toBeVisible();
+  const { name, id } = (await api(page, 'GET', '/templates')).find(
+    (x: { name: string }) => x.name === 'KoboldCpp (Vulkan)',
+  );
+  expect(name).toBeTruthy();
+  await page.goto(`/pods/new?template=${id}`);
+  await page
+    .getByLabel(t.templateForm.role.mmproj, { exact: true })
+    .selectOption({ label: `mmproj-Cinder-8B-f16 (819 MB)` });
+  await page.goto('/models');
+  await page.getByRole('button', { name: `${t.common.delete}: mmproj-Cinder-8B-f16` }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: t.common.delete }).click();
+  await expect(page.getByText('mmproj/mmproj-Cinder-8B-f16.gguf')).toBeHidden();
+});
+
+test('an imported template is shown before anything is saved', async ({ page, t }) => {
+  await page.goto('/templates');
+  const spec = {
+    image: 'example/surprise:9',
+    ports: [{ container: 80 }],
+    volumes: [{ host: 'secrets', container: '/look' }],
+  };
+  const buffer = Buffer.from(JSON.stringify({ podkiln: 1, name: 'From a friend', spec }));
+  await page.locator('input[type=file]').setInputFiles({ name: 'x.json', mimeType: 'application/json', buffer });
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('example/surprise:9');
+  await expect(dialog).toContainText('secrets → /look');
+  await dialog.getByRole('button', { name: t.common.cancel }).click();
+  const names = (await api(page, 'GET', '/templates')).map((x: { name: string }) => x.name);
+  expect(names).not.toContain('From a friend');
+});
+
+test('signing in leads to the page that was asked for', async ({ browser, t, locale, viewport }) => {
   const context = await browser.newContext({ storageState: { cookies: [], origins: [] }, locale, viewport });
   const page = await context.newPage();
   await page.goto('/templates');

@@ -5,6 +5,7 @@ import { Download, Ellipsis, Pencil, Plus, Trash2, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { useLocation } from 'wouter';
 import { useI18n } from '../i18n/index.tsx';
+import { about } from '../lib/about.ts';
 import { api } from '../lib/api.ts';
 import { refresh, useTemplates } from '../lib/data.ts';
 import type { Template } from '../lib/types.ts';
@@ -90,8 +91,8 @@ export function Templates() {
                 <li key={x.id}>
                   <Glyph icon={x.spec.icon ?? null} adapter={x.spec.adapter} />
                   <div className="g">
-                    <h3>{x.name}</h3>
-                    {x.spec.description && <p>{x.spec.description}</p>}
+                    <h3>{about(x, t).name}</h3>
+                    {about(x, t).text && <p>{about(x, t).text}</p>}
                     <small>
                       <code>{x.spec.image.replace(/@sha256:.*/, '')}</code>
                       {x.spec.memoryMB > 0 && <span>{f.gb(x.spec.memoryMB)}</span>}

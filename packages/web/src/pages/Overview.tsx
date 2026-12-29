@@ -1,7 +1,7 @@
 import { Plus } from 'lucide-react';
 import { useI18n } from '../i18n/index.tsx';
 import { gridFor, largest } from '../lib/cells.ts';
-import { machineMB, type PodView, useApps, useAudit, usePodViews } from '../lib/data.ts';
+import { machineMB, type PodView, together, useApps, useAudit, useHost, usePodViews } from '../lib/data.ts';
 import type { Host } from '../lib/types.ts';
 import { AppHead, ModelPicker } from '../ui/AppCard.tsx';
 import { Events } from '../ui/Events.tsx';
@@ -16,9 +16,9 @@ function Hero({ host, pods }: { host: Host; pods: PodView[] }) {
   const { t, f } = useI18n();
   const { totalMB, freeMB } = host.memory;
   const running = pods.filter((p) => p.live);
-  const { cellGB, count } = gridFor(machineMB(host.sample));
+  const { cellGB } = gridFor(machineMB(host.sample));
   const used = running.reduce((sum, p) => sum + (p.live?.usedMB ?? 0), 0);
-  const system = Math.max(0, count * cellGB * 1024 - used - freeMB);
+  const system = Math.max(0, machineMB(host.sample) - used - freeMB);
   const size = (p: PodView) => p.live?.usedMB ?? 0;
   const { shown, rest } = largest(running, size);
   return (
@@ -61,6 +61,7 @@ export function Overview() {
   const { t } = useI18n();
   const { setPalette } = useAppState();
   const pods = usePodViews();
+  const hosts = useHost();
   const { data: apps } = useApps();
   const { data: audit } = useAudit();
   const { host, list } = pods;
@@ -76,7 +77,7 @@ export function Overview() {
         </Button>
       }
     >
-      <Loaded query={{ isPending: pods.isPending || !host, error: pods.error }}>
+      <Loaded query={{ ...together(hosts, pods), data: host }}>
         {host && (
           <>
             <Hero host={host} pods={list} />

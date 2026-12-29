@@ -5,6 +5,7 @@ import { en } from '../src/i18n/en.ts';
 import { allocate, gridFor, largest, wanted } from '../src/lib/cells.ts';
 import { linePath } from '../src/lib/chart.ts';
 import { duration, formatter } from '../src/lib/format.ts';
+import { example, groups } from '../src/lib/openapi.ts';
 import { podColors } from '../src/lib/palette.ts';
 import { sseLines } from '../src/lib/stream.ts';
 
@@ -27,10 +28,11 @@ describe('texts', () => {
 
 describe('memory cells', () => {
   test('128 GB are 16 by 8 cells of 1 GB', () => {
-    expect(gridFor(131_072)).toEqual({ cols: 16, rows: 8, cellGB: 1, count: 128 });
+    expect(gridFor(131_072)).toEqual({ cols: 16, rows: 8, cellGB: 1, count: 128, cells: 128 });
   });
   test('a machine that hides some memory still gets full rows', () => {
-    expect(gridFor(127_500)).toMatchObject({ count: 128, cellGB: 1 });
+    // The places without memory behind them stay empty.
+    expect(gridFor(127_500)).toMatchObject({ count: 128, cells: 125, cellGB: 1 });
   });
   test('small and huge machines stay readable', () => {
     for (const gb of [8, 16, 24, 48, 64, 96, 192, 256, 512, 1024]) {
@@ -143,4 +145,38 @@ test('five pods are all named, of more only the four largest', () => {
   // The order stays, so nothing jumps around when a value changes a little.
   expect(shown.map(size)).toEqual([9, 7, 5, 8]);
   expect(rest.map(size)).toEqual([3, 1]);
+});
+
+test('the API page puts what programs need first and shows bodies in the right shape', () => {
+  const body = {
+    type: 'object',
+    properties: {
+      name: { type: 'string' },
+      kind: { enum: ['a', 'b'] },
+      ids: { type: 'array', items: { type: 'integer' } },
+    },
+  };
+  const doc = {
+    paths: {
+      '/login': { post: { tags: ['auth'], summary: 'In' } },
+      '/pods': { post: { tags: ['pods'], requestBody: { content: { 'application/json': { schema: body } } } } },
+      '/v1': { get: { tags: ['control'], parameters: [{ in: 'query', name: 'limit' }] } },
+    },
+  };
+  const all = groups(doc);
+  expect(all.map((g) => g.tag)).toEqual(['control', 'pods', 'auth']);
+  expect(all[0]?.operations[0]?.query).toEqual(['limit']);
+  expect(example(all[1]?.operations[0]?.body ?? {})).toEqual({ name: 'string', kind: 'a | b', ids: [0] });
+});
+
+test('sizes of files', () => {
+  const f = formatter('en');
+  expect([null, 0, 500, 5 * 1024 ** 2, 4.9 * 1024 ** 3, 1900 * 1024 ** 3].map((n) => f.bytes(n))).toEqual([
+    '–',
+    '0 KB',
+    '1 KB',
+    '5 MB',
+    '4.9 GB',
+    '1.9 TB',
+  ]);
 });

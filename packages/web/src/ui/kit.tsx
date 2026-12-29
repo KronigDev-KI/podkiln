@@ -20,6 +20,7 @@ import {
   type SelectHTMLAttributes,
   useEffect,
   useId,
+  useRef,
   useState,
 } from 'react';
 import { Link } from 'wouter';
@@ -176,11 +177,14 @@ export function NumberInput({
   value,
   onChange,
   unit,
+  scale = 1,
   ...rest
 }: {
   value: number | null;
   onChange(value: number | null): void;
   unit?: string;
+  /** How many of the stored unit make one of the shown unit, such as 1024 MB for a GB. */
+  scale?: number;
   id?: string;
   min?: number;
   max?: number;
@@ -190,11 +194,15 @@ export function NumberInput({
   'aria-describedby'?: string;
   'aria-invalid'?: boolean;
 }) {
-  const [text, setText] = useState(value === null ? '' : String(value));
-  useEffect(() => {
-    // Not while typing, or "1." would turn into "1".
-    setText((now) => ((now === '' ? null : Number(now)) === value ? now : value === null ? '' : String(value)));
-  }, [value]);
+  const show = (v: number | null) =>
+    v === null || Number.isNaN(v) ? '' : String(scale === 1 ? v : Math.round((v / scale) * 100) / 100);
+  const [text, setText] = useState(() => show(value));
+  const own = useRef(value);
+  if (own.current !== value) {
+    // Changed by something else than typing here.
+    own.current = value;
+    setText(show(value));
+  }
   return (
     <span className="number">
       <input
@@ -204,7 +212,9 @@ export function NumberInput({
         value={text}
         onChange={(e) => {
           setText(e.target.value);
-          onChange(e.target.value === '' ? null : Number(e.target.value));
+          own.current = e.target.value === '' ? null : Number(e.target.value) * scale;
+          if (own.current !== null && scale !== 1) own.current = Math.round(own.current);
+          onChange(own.current);
         }}
       />
       {unit && <span>{unit}</span>}
@@ -283,12 +293,13 @@ export function Loaded({
   query,
   children,
 }: {
-  query: { isPending: boolean; error: unknown; refetch?: () => unknown };
+  query: { isPending: boolean; error: unknown; data?: unknown; refetch?: () => unknown };
   children: ReactNode;
 }) {
   const { t } = useI18n();
   if (query.isPending) return <p className="empty wait">{t.common.loading}</p>;
-  if (query.error)
+  // A refresh that failed must not take away what is there, least of all a half filled form.
+  if (query.error && query.data === undefined)
     return (
       <div className="blank">
         <p>{t.common.failed}</p>

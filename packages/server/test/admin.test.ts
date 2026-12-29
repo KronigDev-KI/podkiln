@@ -131,7 +131,7 @@ describe('pods', () => {
     const base = await s.listen();
     const res = await fetch(`${base}/api/admin/pods/${id}/logs`, { headers: { cookie: await s.login() } });
     expect(res.headers.get('content-type')).toBe('text/event-stream');
-    expect(await res.text()).toContain('data: "Simulated start of example/tool:1"');
+    await readUntil(res, 'data: "Simulated start of example/tool:1"');
   });
 });
 
