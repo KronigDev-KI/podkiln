@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { PodkilnError } from '@podkiln/shared';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { apiDe } from '../../web/src/i18n/api.de.ts';
 import { readUntil, type TestServer, testServer } from './helpers/server.ts';
 
 let s: TestServer;
@@ -57,6 +58,23 @@ describe('pods', () => {
     expect((await s.admin('GET', `/pods/${id}`)).body.state).toBe('stopped');
   });
 
+  test('changes a pod, and says what happened to it', async () => {
+    const template = (await s.admin('POST', '/templates', { name: 'Tool', spec: spec() })).body;
+    expect((await s.admin('GET', `/templates/${template.id}`)).body.name).toBe('Tool');
+    const { id } = (await s.admin('POST', '/pods', { name: 'a', templateId: template.id })).body;
+    expect((await s.admin('PATCH', `/pods/${id}`, { name: 'b', protected: true })).body).toMatchObject({
+      name: 'b',
+      protected: true,
+    });
+    const env = [{ name: 'MODE', value: 'fast', kind: 'plain' }];
+    expect((await s.admin('PUT', `/pods/${id}/config`, { env, models: [] })).status).toBe(200);
+    expect((await s.admin('POST', `/pods/${id}/update-from-template`)).status).toBe(200);
+    await s.admin('POST', `/pods/${id}/start`);
+    await settled(id, 'ready');
+    expect((await s.admin('GET', `/pods/${id}/stats`)).status).toBe(200);
+    expect((await s.admin('GET', '/audit')).body[0]).toMatchObject({ action: 'pod.start', podName: 'b' });
+  });
+
   test('explains a conflict and starts after confirmation', async () => {
     const [a, b] = [await s.k.pod('a', 70_000), await s.k.pod('b', 70_000)];
     await s.k.ready(a);
@@ -74,6 +92,10 @@ describe('pods', () => {
     });
     const { requestId } = res.body.error.details;
     expect((await s.admin('GET', '/requests')).body).toHaveLength(1);
+    expect((await s.admin('GET', `/requests/${requestId}`)).body).toMatchObject({
+      podId: b,
+      state: 'needs_confirmation',
+    });
     expect((await s.admin('POST', `/requests/${requestId}/confirm`)).status).toBe(202);
     await settled(b, 'ready');
     expect((await s.k.pods.get(a)).state).toBe('stopped');
@@ -146,6 +168,9 @@ describe('apps and keys', () => {
     expect((await s.admin('POST', `/apps/${app.id}/endpoint`)).body.path).not.toBe(path);
     expect((await s.admin('POST', `/apps/${app.id}/activate`, { podId: b })).status).toBe(202);
     expect((await s.admin('GET', `/apps/${app.id}`)).body.activePodId).toBe(b);
+    const changed = { name: 'Studio 2', slug: 'studio', podIds: [b], defaultPodId: b };
+    expect((await s.admin('PUT', `/apps/${app.id}`, changed)).body).toMatchObject({ name: 'Studio 2', podIds: [b] });
+    expect((await s.admin('GET', '/apps')).body).toHaveLength(1);
   });
 
   test('shows a key once', async () => {
@@ -216,13 +241,36 @@ describe('settings, events and docs', () => {
     hook.close();
   });
 
-  test('describes itself', async () => {
+  test('describes itself completely, in both languages', async () => {
     const doc = (await s.app.inject('/api/openapi.json')).json();
     expect(doc.openapi).toMatch(/^3\./);
-    expect(doc.paths['/api/admin/pods/{id}/start'].post.summary).toBeTruthy();
-    expect(
-      doc.paths['/api/admin/templates'].post.requestBody.content['application/json'].schema.properties.name,
-    ).toBeTruthy();
+    const texts = new Set<string>();
+    const collect = (value: unknown, where: string): void => {
+      if (Array.isArray(value)) for (const v of value) collect(v, where);
+      else if (value && typeof value === 'object') {
+        const { description, properties } = value as { description?: unknown; properties?: Record<string, object> };
+        if (typeof description === 'string') texts.add(description);
+        // The kind of an event explains itself.
+        for (const [name, field] of Object.entries(properties ?? {}))
+          if (name !== 'type') expect(field, `${where}: ${name}`).toHaveProperty('description');
+        for (const v of Object.values(value)) collect(v, where);
+      }
+    };
+    const ids: string[] = [];
+    for (const [path, methods] of Object.entries<Record<string, Record<string, unknown>>>(doc.paths))
+      for (const [method, o] of Object.entries(methods)) {
+        const where = `${method} ${path}`;
+        ids.push(String(o.operationId));
+        expect(o.summary, where).toBeTruthy();
+        texts.add(String(o.summary));
+        const good = Object.entries(o.responses as Record<string, { content?: object }>).filter(([c]) => c[0] === '2');
+        expect(good, where).toHaveLength(1);
+        collect([o.parameters, o.requestBody, good[0]?.[1].content], where);
+      }
+    expect(ids.length).toBeGreaterThan(50);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect([...texts].filter((text) => !(text in apiDe))).toEqual([]);
+    expect(Object.keys(apiDe).filter((text) => !texts.has(text))).toEqual([]);
   });
 
   test('current state of the machine and its history', async () => {

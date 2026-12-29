@@ -74,14 +74,23 @@ export const ModelFolder = z
   .refine((path) => path.split('/').every(isSafePiece), 'is not a folder below the models folder');
 
 export const RemoteFile = z.strictObject({
-  url: z.url({ protocol: /^https?$/ }).max(4000),
-  name: z.string().refine((name) => isSafePiece(name) && isModelFile(name), 'is not the name of a model file'),
-  sizeBytes: z.number().int().min(0).nullable().default(null),
+  url: z
+    .url({ protocol: /^https?$/ })
+    .max(4000)
+    .describe('Direct address of the file')
+    .meta({ examples: ['https://example.com/Ember-24B-Q5_K_M.gguf'] }),
+  name: z
+    .string()
+    .refine((name) => isSafePiece(name) && isModelFile(name), 'is not the name of a model file')
+    .describe('File name on the server')
+    .meta({ examples: ['Ember-24B-Q5_K_M.gguf'] }),
+  sizeBytes: z.number().int().min(0).nullable().default(null).describe('Size, if known'),
   sha256: z
     .string()
     .regex(/^[a-f0-9]{64}$/)
     .nullable()
-    .default(null),
+    .default(null)
+    .describe('Checksum to verify, if known'),
 });
 export type RemoteFile = z.infer<typeof RemoteFile>;
 
@@ -89,8 +98,8 @@ export type RemoteFile = z.infer<typeof RemoteFile>;
 export type RemoteModel = { name: string; folder: string; sizeBytes: number | null; files: RemoteFile[] };
 
 export const DownloadInput = z.strictObject({
-  folder: ModelFolder,
-  files: z.array(RemoteFile).min(1).max(200),
+  folder: ModelFolder.describe('Folder below the models folder').meta({ examples: ['text'] }),
+  files: z.array(RemoteFile).min(1).max(200).describe('One model with all its parts'),
 });
 export type DownloadInput = z.infer<typeof DownloadInput>;
 

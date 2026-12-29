@@ -9,6 +9,7 @@ import type { AuthService } from './auth/auth.ts';
 import { createGuard } from './auth/guard.ts';
 import type { KeyService } from './auth/keys.ts';
 import type { Kiln } from './kiln.ts';
+import { openapi } from './openapi.ts';
 import { redactUrl, registerEndpoint } from './proxy/endpoint.ts';
 import { isWebSocket } from './proxy/forward.ts';
 import type { PortManager } from './proxy/ports.ts';
@@ -34,9 +35,19 @@ export type AppDeps = {
   /** Built web interface. Without it only the API is served. */
   webDir?: string;
   logger?: { level: string; stream?: { write(line: string): void } } | false;
+  /** Fails when an answer differs from its documentation. For tests. */
+  checkAnswers?: boolean;
 };
 
-export async function buildApp({ kiln, auth, keys, ports, webDir, logger = false }: AppDeps): Promise<FastifyInstance> {
+export async function buildApp({
+  kiln,
+  auth,
+  keys,
+  ports,
+  webDir,
+  logger = false,
+  checkAnswers = false,
+}: AppDeps): Promise<FastifyInstance> {
   const app = Fastify({
     forceCloseConnections: true,
     http: { shouldUpgradeCallback: isWebSocket },
@@ -50,6 +61,17 @@ export async function buildApp({ kiln, auth, keys, ports, webDir, logger = false
   app.setValidatorCompiler(({ schema }) => (data) => {
     const result = (schema as unknown as z.ZodType).safeParse(data);
     return result.success ? { value: result.data } : { error: result.error };
+  });
+
+  // The answer schemas are documentation. Checking every answer would only cost time, so just the tests do it.
+  app.setSerializerCompiler(({ schema, httpStatus, method, url }) => (data) => {
+    const text = JSON.stringify(data);
+    if (checkAnswers) {
+      const result = (schema as unknown as z.ZodType).safeParse(JSON.parse(text));
+      if (!result.success)
+        throw new Error(`${method} ${url} answers ${httpStatus} unlike its schema:\n${z.prettifyError(result.error)}`);
+    }
+    return text;
   });
 
   // Plain objects on purpose: Fastify would serialize an Error its own way.
@@ -89,17 +111,7 @@ export async function buildApp({ kiln, auth, keys, ports, webDir, logger = false
   }
 
   await app.register(cookie);
-  await app.register(swagger, {
-    openapi: { openapi: '3.1.0', info: { title: 'Podkiln', version: '0.1.0' } },
-    transform: ({ schema, url }) => {
-      const out: Record<string, unknown> = { ...schema };
-      for (const part of ['body', 'params', 'querystring'] as const) {
-        const value = schema?.[part];
-        if (value instanceof z.ZodType) out[part] = z.toJSONSchema(value, { io: 'input', unrepresentable: 'any' });
-      }
-      return { schema: out, url };
-    },
-  });
+  await app.register(swagger, openapi);
 
   app.get('/healthz', { logLevel: 'warn', schema: { hide: true } }, async (_req, reply) => {
     try {

@@ -1,6 +1,7 @@
 import { test as base, expect, type Page } from '@playwright/test';
 import { de } from '../../packages/web/src/i18n/de.ts';
 import { en, type Messages } from '../../packages/web/src/i18n/en.ts';
+import { WIKI_PAGES } from '../../packages/web/src/wiki/pages.ts';
 import { compose, PASSWORD, SERVERS } from './setup.ts';
 
 /** `t` has the texts in the language of the browser, `quiet` fails a test whose page reported an error. */
@@ -33,6 +34,9 @@ const PAGES = [
   '/models',
   '/settings',
   '/reference',
+  '/reference/postV1AppsSlugActivate',
+  '/reference/getAdminEvents',
+  ...WIKI_PAGES.map((name) => `/wiki/${name}`),
 ];
 const RUNNING = ['Cinder 70B', 'Coder 32B', 'Image Studio'];
 
@@ -327,4 +331,50 @@ test('long names and thirty pods keep the layout', async ({ page }) => {
   await api(page, 'POST', `/pods/${made[0]}/stop`);
   await expect.poll(async () => (await pods(page)).find((p) => p.id === made[0])?.state).toBe('stopped');
   for (const id of made) await api(page, 'DELETE', `/pods/${id}`);
+});
+
+test('the wiki finds a section and opens it there', async ({ page, t }) => {
+  await page.goto('/wiki');
+  const contents = page.getByRole('navigation', { name: t.nav.wiki });
+  await page.getByRole('searchbox').fill('insufficient_total_memory');
+  await contents.getByRole('link', { name: new RegExp(t.wiki.pages.troubleshooting) }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(t.wiki.pages.troubleshooting);
+  const section = page.locator(`[id="${decodeURIComponent(new URL(page.url()).hash.slice(1))}"]`);
+  await expect(section).toBeInViewport();
+  await expect(page.getByRole('searchbox')).toHaveValue('');
+
+  // From page to page, always starting at the top.
+  const wiki = page.getByRole('contentinfo').or(page.locator('footer.turn'));
+  await wiki.getByRole('link', { name: t.wiki.pages.security }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(t.wiki.pages.security);
+  expect(await page.locator('.scroll').evaluate((e) => e.scrollTop)).toBe(0);
+  await page.goto('/wiki/nothing');
+  await expect(page.getByText(t.wiki.missing)).toBeVisible();
+});
+
+test('a call can be tried on its page, and a wrong key does not sign out the dashboard', async ({ page, t }) => {
+  const r = t.reference;
+  await page.goto('/reference/getV1Memory');
+  await page.getByLabel(r.key).fill('pk_wrong');
+  await page.getByRole('button', { name: r.send }).click();
+  await expect(page.getByRole('status').filter({ hasText: '401' })).toContainText('unauthorized');
+
+  const { key } = await api(page, 'POST', '/keys', { name: 'Docs', scope: 'admin' });
+  await page.getByLabel(r.key).fill(key);
+  await page.getByRole('button', { name: r.send }).click();
+  await expect(page.getByRole('status').filter({ hasText: '200' })).toContainText('freeMB');
+  // The key is for this call only and never part of the code to copy.
+  await expect(page.locator('.codebox').first()).not.toContainText(key);
+
+  // Without a key, as the signed in browser.
+  const [pod] = await pods(page);
+  await page.goto('/reference/getAdminPodsId');
+  await expect(page.getByRole('button', { name: r.send })).toBeDisabled();
+  await page.getByLabel('id', { exact: true }).fill(pod?.id ?? '');
+  await expect(page.locator('.codebox').first()).toContainText(pod?.id ?? '-');
+  await page.getByRole('button', { name: 'Python' }).click();
+  await expect(page.locator('.codebox').first()).toContainText('requests.get(');
+  await page.getByRole('button', { name: r.send }).click();
+  await expect(page.getByRole('status').filter({ hasText: '200' })).toContainText(pod?.name ?? '-');
+  for (const k of await api(page, 'GET', '/keys')) if (k.name === 'Docs') await api(page, 'DELETE', `/keys/${k.id}`);
 });

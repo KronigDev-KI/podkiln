@@ -17,5 +17,5 @@ Please do not open a public issue. Use **Security → Report a vulnerability** i
 - **Podkiln has access to Docker, which equals root on the machine.** Protect its password accordingly and do not open its ports to the internet. Use a VPN from outside.
 - Container images are programs by strangers. A pod can read and change the folders you give it, and it can reach your network and the internet.
 - The address of an app contains its secret. Whoever knows it can use the app.
-- Without [HTTPS](docs/https.md), others in the same network can read along.
+- Without [HTTPS](docs/en/https.md), others in the same network can read along.
 - `compose.demo.yml` contains public passwords. It is only for trying things out.

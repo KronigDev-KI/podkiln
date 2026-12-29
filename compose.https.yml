@@ -1,4 +1,4 @@
-# HTTPS for the dashboard, the API and the pod ports. See docs/https.md.
+# HTTPS for the dashboard, the API and the pod ports. See docs/en/https.md.
 #   docker compose -f docker-compose.yml -f compose.https.yml up -d --build
 services:
   podkiln:

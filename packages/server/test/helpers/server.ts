@@ -39,7 +39,7 @@ export async function testServer(options: Parameters<typeof testKiln>[0] = {}): 
     },
   });
   const ports = new PortManager(k, auth, keys);
-  const app = await buildApp({ kiln: k, auth, keys, ports, logger: { level: 'info', stream } });
+  const app = await buildApp({ kiln: k, auth, keys, ports, logger: { level: 'info', stream }, checkAnswers: true });
   let cookie: string | null = null;
   let key: string | null = null;
   const server: TestServer = {

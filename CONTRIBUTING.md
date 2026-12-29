@@ -30,6 +30,7 @@ pnpm dev:web        # the interface with live reload, against the running demo
 | `packages/shared` | Schemas, error codes and calculations used on both sides |
 | `packages/server` | API, coordinator, proxy, Docker, hardware                |
 | `packages/web`    | Interface                                                |
+| `docs`            | The wiki, one file per page and language                 |
 | `e2e`             | Tests against the running stack                          |
 
 The coordinator (`packages/server/src/coordinator`) makes every decision about memory, one at a time. Nothing else may start or stop pods.
@@ -39,6 +40,9 @@ The coordinator (`packages/server/src/coordinator`) makes every decision about m
 - Write a test that fails first, then the fix.
 - Node runs the TypeScript files directly. Use only syntax that can be removed, so no `enum` and no parameter properties.
 - Texts of the interface go into `en.ts` and `de.ts`. A test fails if one is missing.
+- The wiki is in `docs/en` and `docs/de`, and the interface shows the same files. Change both. Tests check that pages, links and titles match.
+- Describe new API calls and fields in the code of the server. The German texts go into `packages/web/src/i18n/api.de.ts`.
+- Add what users notice to `CHANGELOG.md`, in the form of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - After a change to the database schema, run `pnpm db:generate` and commit the migration.
 - Code, comments and commits are in English.
 - Use invented names in examples, and no real addresses or keys.

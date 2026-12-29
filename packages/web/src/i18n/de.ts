@@ -59,6 +59,9 @@ export const de: Messages = {
     templates: 'Templates',
     models: 'Modelle',
     settings: 'Einstellungen',
+    help: 'Hilfe',
+    wiki: 'Wiki',
+    reference: 'API',
     more: 'Mehr',
     main: 'Hauptnavigation',
   },
@@ -384,12 +387,93 @@ export const de: Messages = {
     for: (pod) => `machte Platz für ${pod}`,
     idle: 'war unbenutzt',
   },
+  wiki: {
+    contents: 'Inhalt',
+    onPage: 'Auf dieser Seite',
+    missing: 'Diese Seite gibt es im Wiki nicht.',
+    found: (n) => (n === 0 ? 'Nichts gefunden' : n === 1 ? '1 Treffer' : `${n} Treffer`),
+    groups: {
+      basics: 'Einführung',
+      use: 'Podkiln benutzen',
+      develop: 'Für deine Programme',
+      run: 'Den Server betreiben',
+    },
+    pages: {
+      start: 'Erste Schritte',
+      dashboard: 'Die Oberfläche',
+      templates: 'Templates',
+      models: 'Modelle',
+      pods: 'Pods',
+      apps: 'Apps',
+      memory: 'Speicher und Regeln',
+      settings: 'Einstellungen',
+      api: 'Die API benutzen',
+      install: 'Installation',
+      updates: 'Updates und Sicherungen',
+      https: 'HTTPS',
+      security: 'Sicherheit',
+      troubleshooting: 'Hilfe bei Problemen',
+    },
+  },
   reference: {
     title: 'API',
-    lead: 'Programme melden sich mit einem Schlüssel aus den Einstellungen an. Ein Schlüssel für eine App erreicht nur die erste Gruppe.',
-    query: 'Optional in der Adresse:',
+    intro: 'Einführung',
+    lead: 'Alles, was die Oberfläche kann, steht auch deinen Programmen offen. Diese Beschreibung schreibt dein Server selbst, sie passt also immer zu seiner Version.',
+    base: 'Adresse',
+    baseText: 'Alle Aufrufe beginnen mit dieser Adresse. Sie nehmen JSON entgegen und antworten mit JSON.',
+    version: (v) => `Dieser Server läuft mit Version ${v}.`,
+    signIn: 'Anmeldung',
+    signInText:
+      'Schicke bei jedem Aufruf einen Schlüssel aus den Einstellungen mit. Ein Schlüssel für eine App erreicht nur die Gruppe „Für deine Programme“. Ein Schlüssel mit vollem Zugriff darf alles aufrufen.',
+    toKeys: 'API-Schlüssel verwalten',
+    toGuide: 'Anleitung lesen',
+    calls: 'Alle Aufrufe',
+    unknown: 'Diesen Aufruf gibt es in dieser Version nicht.',
+    access: {
+      control: 'Braucht einen API-Schlüssel. Einer für eine einzelne App genügt.',
+      admin: 'Braucht einen API-Schlüssel mit vollem Zugriff oder den angemeldeten Browser.',
+      open: 'Braucht keinen Schlüssel.',
+    },
+    path: 'Im Pfad',
+    query: 'In der Adresse',
     body: 'Inhalt',
-    noBody: 'Braucht keinen Inhalt.',
+    bodyOptional: 'Du kannst den Inhalt weglassen.',
+    answer: 'Antwort',
+    stream: 'Die Verbindung bleibt offen. Jede Zeile, die mit „data:“ beginnt, enthält einen JSON-Wert.',
+    list: 'Eine Liste. Jeder Eintrag hat diese Felder:',
+    empty: 'Die Antwort hat keinen Inhalt.',
+    errors: 'Fehler',
+    errorsText:
+      'Der Code bleibt zwischen Versionen gleich, dein Programm kann sich darauf verlassen. Die Nachricht ist für Menschen gedacht.',
+    required: 'Pflicht',
+    oneOf: (values) => `Möglich: ${values}`,
+    always: (value) => `Immer ${value}`,
+    standard: (value) => `Standard: ${value}`,
+    limit: {
+      value: (min, max) =>
+        max === undefined ? `Mindestens ${min}` : min === undefined ? `Höchstens ${max}` : `${min} bis ${max}`,
+      length: (min, max) =>
+        max === undefined
+          ? `Mindestens ${min} Zeichen`
+          : min === undefined
+            ? `Höchstens ${max} Zeichen`
+            : `${min} bis ${max} Zeichen`,
+      items: (min, max) =>
+        max === undefined
+          ? `Mindestens ${min} Einträge`
+          : min === undefined
+            ? `Höchstens ${max} Einträge`
+            : `${min} bis ${max} Einträge`,
+    },
+    example: 'Beispiel',
+    language: 'Programmiersprache',
+    exampleAnswer: 'Beispielantwort',
+    tryIt: 'Ausprobieren',
+    key: 'API-Schlüssel',
+    keyHint: 'Wird nur für diesen Aufruf benutzt und nicht gespeichert.',
+    badJson: 'Das ist kein gültiges JSON.',
+    send: 'Anfrage senden',
+    real: 'Das ändert deinen echten Server.',
     groups: {
       control: 'Für deine Programme',
       templates: 'Templates',

@@ -1,10 +1,12 @@
-# Using Podkiln from your own programs
+# Using the API
 
-There are three ways. The dashboard lists every call under **Settings → API description**, and `/api/openapi.json` describes them for tools.
+There are three ways to use Podkiln from your own programs. For most of them the first one is enough.
+
+This page explains how things work together. Every single call with its fields, answers and errors is in the dashboard under **API**, where you can also try it. `/api/openapi.json` describes the same for tools.
 
 ## 1. The address of an app
 
-For programs that only know a base address. Create an app, choose its pods and copy its address:
+For programs that only know a base address. Create an [app](apps.md), choose its pods and copy its address:
 
 ```
 http://<machine>:7070/e/<secret>
@@ -12,17 +14,17 @@ http://<machine>:7070/e/<secret>
 
 Everything after it goes to the selected pod unchanged, including streaming and WebSockets. KoboldCpp, for example, answers at `/e/<secret>/api/v1/generate`.
 
-- The secret replaces a password. Treat the address like one. You can replace it in the dashboard, and Podkiln keeps it out of its log.
-- If the pod sleeps, the request starts it and waits up to 240 seconds, which you can change in the settings. After that comes `503` with `Retry-After`. Set the timeout of your program accordingly, or repeat the request.
+- The secret replaces a password. You can replace it in the dashboard, and Podkiln keeps it out of its log.
+- If the pod is off, the request starts it and waits up to 240 seconds. After that comes `503` with `Retry-After`. Set the time limit of your program accordingly, or repeat the request.
 - Questions about the state, such as the model name of KoboldCpp, never start a pod.
 
 ## 2. The port of a pod
 
-For web interfaces such as ComfyUI. Each pod with a web interface has its own port. It accepts the browser that is signed in to the dashboard, or an API key as `Authorization: Bearer <key>`. A visit does not start the pod.
+For web pages such as ComfyUI. Each pod with a web page has its own port. It accepts the browser that is signed in to the dashboard, or an API key as `Authorization: Bearer <key>`. A visit does not start the pod.
 
 ## 3. The control API
 
-Create a key under **Settings → API keys**. A key for one app sees only this app; the pods of others appear as occupied memory without a name. An admin key may do everything.
+For programs that choose the model themselves. Create a key under **Settings → API keys**. A key for one app sees only this app; the pods of others appear as occupied memory without a name. A key for everything may also manage templates, pods and models.
 
 ```bash
 export PODKILN=http://<machine>:7070/api/v1
@@ -42,7 +44,9 @@ curl -H "Authorization: Bearer $KEY" $PODKILN/requests/<id>
 curl -X POST -H "Authorization: Bearer $KEY" $PODKILN/apps/storyteller/release
 ```
 
-A request goes through these states:
+A start can take minutes. **Activate** therefore answers at once with a request that you follow.
+
+## States of a request
 
 | State                            | Meaning                                                          |
 | -------------------------------- | ---------------------------------------------------------------- |
@@ -52,15 +56,17 @@ A request goes through these states:
 | `ready`                          | The pod answers                                                  |
 | `failed`, `cancelled`, `expired` | Over; `error` holds the reason                                   |
 
-`GET /events` sends all changes as an event stream, `GET /memory` tells how much is free.
+`GET /events` sends all changes as an event stream, so you do not have to ask again and again. `GET /memory` tells how much is free.
 
 ## Errors
 
-Errors have a stable `code`. The `message` is for people and may change.
+Errors have a stable `code`. The `message` is for people and may change. All codes are listed in [Troubleshooting](troubleshooting.md#all-error-codes).
 
 ```json
 { "error": { "code": "pod_not_allowed", "message": "This app may not use that pod" } }
 ```
+
+Wait before you repeat a request that failed with `429` or `503`. For `503` of an app address, the header `Retry-After` names the seconds.
 
 ## Webhook
 

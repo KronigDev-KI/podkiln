@@ -60,6 +60,9 @@ export const en = {
     templates: 'Templates',
     models: 'Models',
     settings: 'Settings',
+    help: 'Help',
+    wiki: 'Wiki',
+    reference: 'API',
     more: 'More',
     main: 'Main navigation',
   },
@@ -384,12 +387,87 @@ export const en = {
     for: (pod: string) => `made room for ${pod}`,
     idle: 'was unused',
   },
+  wiki: {
+    contents: 'Contents',
+    onPage: 'On this page',
+    missing: 'The wiki has no such page.',
+    found: (n: number) => (n === 0 ? 'Nothing found' : n === 1 ? '1 result' : `${n} results`),
+    groups: { basics: 'Introduction', use: 'Using Podkiln', develop: 'For your programs', run: 'Running the server' },
+    pages: {
+      start: 'Getting started',
+      dashboard: 'The dashboard',
+      templates: 'Templates',
+      models: 'Models',
+      pods: 'Pods',
+      apps: 'Apps',
+      memory: 'Memory and rules',
+      settings: 'Settings',
+      api: 'Using the API',
+      install: 'Installation',
+      updates: 'Updates and backups',
+      https: 'HTTPS',
+      security: 'Security',
+      troubleshooting: 'Troubleshooting',
+    },
+  },
   reference: {
     title: 'API',
-    lead: 'Programs sign in with a key from the settings. A key for one app reaches only the first group.',
-    query: 'Optional in the address:',
+    intro: 'Introduction',
+    lead: 'Everything the dashboard does is also available to your programs. This description is written by your server itself and matches its version.',
+    base: 'Address',
+    baseText: 'All calls start with this address. They take and return JSON.',
+    version: (v: string) => `This server runs version ${v}.`,
+    signIn: 'Signing in',
+    signInText:
+      'Send a key from the settings with every call. A key for one app reaches only the group "For your programs". A key with full access may call everything.',
+    toKeys: 'Manage API keys',
+    toGuide: 'Read the guide',
+    calls: 'All calls',
+    unknown: 'There is no such call in this version.',
+    access: {
+      control: 'Needs an API key. A key for one app is enough.',
+      admin: 'Needs an API key with full access, or the signed in browser.',
+      open: 'Needs no key.',
+    },
+    path: 'In the path',
+    query: 'In the address',
     body: 'Body',
-    noBody: 'Needs no body.',
+    bodyOptional: 'You can leave the body out.',
+    answer: 'Answer',
+    stream: 'The connection stays open. Every line that starts with "data:" holds one JSON value.',
+    list: 'A list. Each entry has these fields:',
+    empty: 'The answer has no content.',
+    errors: 'Errors',
+    errorsText: 'The code stays the same between versions, so your program can rely on it. The message is for people.',
+    required: 'required',
+    oneOf: (values: string) => `One of: ${values}`,
+    always: (value: string) => `Always ${value}`,
+    standard: (value: string) => `Default: ${value}`,
+    limit: {
+      value: (min?: number, max?: number) =>
+        max === undefined ? `At least ${min}` : min === undefined ? `At most ${max}` : `${min} to ${max}`,
+      length: (min?: number, max?: number) =>
+        max === undefined
+          ? `At least ${min} characters`
+          : min === undefined
+            ? `At most ${max} characters`
+            : `${min} to ${max} characters`,
+      items: (min?: number, max?: number) =>
+        max === undefined
+          ? `At least ${min} entries`
+          : min === undefined
+            ? `At most ${max} entries`
+            : `${min} to ${max} entries`,
+    },
+    example: 'Example',
+    language: 'Programming language',
+    exampleAnswer: 'Example answer',
+    tryIt: 'Try it',
+    key: 'API key',
+    keyHint: 'Only used for this call and not stored.',
+    badJson: 'This is not valid JSON.',
+    send: 'Send request',
+    real: 'This changes your real server.',
     groups: {
       control: 'For your programs',
       templates: 'Templates',

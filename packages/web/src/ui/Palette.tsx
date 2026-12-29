@@ -1,9 +1,10 @@
 import { Dialog } from '@base-ui/react/dialog';
-import { Search } from 'lucide-react';
+import { BookOpen, Search } from 'lucide-react';
 import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'wouter';
 import { useI18n } from '../i18n/index.tsx';
 import { usePodViews } from '../lib/data.ts';
+import { WIKI_PAGES } from '../wiki/pages.ts';
 import { Glyph } from './kit.tsx';
 import { PAGES } from './Shell.tsx';
 import { useAppState } from './state.tsx';
@@ -60,6 +61,18 @@ function Content({ input }: { input: React.RefObject<HTMLInputElement | null> })
         </span>
       ),
       run: () => navigate(href),
+    })),
+    // Only for a search; the list would be long without one.
+    ...(text.trim() ? WIKI_PAGES : []).map((page) => ({
+      key: `wiki-${page}`,
+      group: t.nav.wiki,
+      name: t.wiki.pages[page],
+      glyph: (
+        <span className="glyph">
+          <BookOpen className="ic" aria-hidden />
+        </span>
+      ),
+      run: () => navigate(page === 'start' ? '/wiki' : `/wiki/${page}`),
     })),
   ].filter((i) => i.name.toLowerCase().includes(text.trim().toLowerCase()));
   const at = Math.min(index, Math.max(0, items.length - 1));

@@ -29,3 +29,14 @@ jobs:
       - run: pnpm build
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test:web
+  # Updates the server that belongs to this repository. See docs/en/updates.md.
+  deploy:
+    needs: [check, browser]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AUTO_DEPLOY == 'true'
+    runs-on: [self-hosted, podkiln]
+    timeout-minutes: 30
+    concurrency: { group: deploy }
+    permissions: {}
+    steps:
+      # Takes no arguments and always installs the newest main, never something from this run.
+      - run: sudo /usr/local/bin/podkiln-update

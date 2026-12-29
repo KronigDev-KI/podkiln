@@ -250,12 +250,12 @@ kbd {
   font-size: 11px;
   color: var(--low);
 }
-nav {
+.side nav {
   margin-top: 12px;
   display: grid;
   gap: 1px;
 }
-nav h6 {
+.side nav h6 {
   padding: 16px 8px 5px;
 }
 .ni {
@@ -1016,49 +1016,331 @@ time {
   background: var(--low);
 }
 
-.ref {
-  margin-top: 28px;
-  max-width: 880px;
-}
-.ref h2 {
-  margin-bottom: 8px;
-}
-.ref details {
-  border-top: 1px solid var(--l);
-}
-.ref summary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 12px;
-  padding: 11px 0;
-  cursor: pointer;
-}
-.ref summary::marker {
-  content: "";
-}
-.ref summary span {
-  color: var(--mid);
-  flex: 1 1 260px;
-}
 .verb {
-  width: 52px;
+  flex: none;
+  width: 48px;
   font: 500 11px var(--mono);
   color: var(--mid);
 }
-.ref details > div {
-  padding: 0 0 16px 64px;
-  color: var(--mid);
+.verb.post {
+  color: var(--good);
 }
-.ref pre {
-  margin-top: 6px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+.verb.put,
+.verb.patch {
+  color: var(--wait);
+}
+.verb.delete {
+  color: var(--bad);
+}
+
+/* Wiki and API */
+.page.p-docs {
+  max-width: 1480px;
+}
+.docs {
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr);
+  gap: 0 36px;
+}
+.toc {
+  position: sticky;
+  top: 20px;
+  align-self: start;
+  max-height: calc(100dvh - 104px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.toc .find {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  cursor: text;
+}
+.toc .find input,
+.toc .find input:focus-visible {
+  height: 100%;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  outline: 0;
   color: var(--ink);
 }
-.page > .secret {
-  max-width: 880px;
-  margin-top: 14px;
+.toc .find:focus-within {
+  outline: 2px solid #8fb7ff;
+  outline-offset: -2px;
+}
+.toc .fold {
+  display: none;
+}
+.toc nav {
+  padding: 10px 0 16px;
+}
+.toc h6 {
+  padding: 14px 8px 4px;
+}
+.toc a {
+  display: block;
+  padding: 6px 8px;
+  border-radius: 7px;
+  color: var(--mid);
+}
+.toc a[aria-current] {
+  background: rgb(255 255 255 / 0.075);
+  color: var(--ink);
+}
+.toc .op-link {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.toc .hit {
+  display: grid;
+  gap: 1px;
+  padding: 9px 8px;
+}
+.toc .hit b {
+  color: var(--ink);
+}
+.toc .hit span {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.docs-main {
+  container-type: inline-size;
+  min-width: 0;
+}
+.codebox {
+  position: relative;
+  margin: 10px 0 14px;
+  border-radius: 8px;
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1px var(--l);
+}
+.codebox pre {
+  max-height: 460px;
+  padding: 11px 44px 11px 13px;
+  overflow: auto;
+  line-height: 1.6;
+  white-space: pre;
+}
+.codebox .b {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  background: var(--bg);
+}
+
+.prose {
+  max-width: 72ch;
+  font-size: 14px;
+  line-height: 1.6;
+  color: #cdd1d8;
+}
+.prose h2,
+.prose h3 {
+  color: var(--ink);
+  scroll-margin-top: 16px;
+}
+.prose h2 {
+  margin: 36px 0 10px;
+  font-size: 18px;
+}
+.prose h3 {
+  margin: 24px 0 6px;
+  font-size: 15px;
+}
+.prose > :first-child {
+  margin-top: 0;
+}
+.prose p,
+.prose > ul:not([class]),
+.prose > ol {
+  margin: 10px 0;
+}
+.prose ul:not([class]) {
+  padding-left: 20px;
+  list-style: disc;
+}
+.prose ol {
+  padding-left: 22px;
+  list-style: decimal;
+}
+.prose li:not([class] > li) {
+  margin: 5px 0;
+}
+.prose li::marker {
+  color: var(--low);
+}
+.prose strong {
+  font-weight: 550;
+  color: var(--ink);
+}
+.prose p a,
+.prose li:not(.calls li) > a,
+.prose td a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--low);
+  text-underline-offset: 3px;
+}
+.prose :is(p, li, td, th) > code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--p3);
+}
+.prose blockquote {
+  margin: 14px 0;
+  padding: 1px 14px;
+  border-radius: 8px;
+  background: var(--p2);
+  box-shadow: inset 0 0 0 1px var(--l2);
+}
+.wide-table {
+  margin: 14px 0;
+  overflow-x: auto;
+}
+.wide-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.wide-table :is(th, td) {
+  min-width: 120px;
+  padding: 8px 16px 8px 0;
+  border-top: 1px solid var(--l);
+  text-align: left;
+  vertical-align: top;
+}
+.wide-table th {
+  border: 0;
+  font-weight: 450;
+  color: var(--low);
+}
+.inside-page {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  max-width: 72ch;
+  margin-bottom: 20px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--l);
+}
+.inside-page a {
+  display: block;
+  padding: 3px 0;
+  color: var(--mid);
+}
+.turn {
+  display: flex;
+  max-width: 72ch;
+  margin: 40px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--l);
+}
+
+.calls a {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
+  padding: 8px 0;
+  border-top: 1px solid var(--l);
+  font-size: 13px;
+}
+.calls span {
+  flex: 1 1 240px;
+  color: var(--mid);
+}
+.props li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  padding: 9px 0;
+  border-top: 1px solid var(--l);
+  font-size: 13px;
+}
+.props code {
+  color: var(--ink);
+}
+.op section > p {
+  margin-bottom: 8px;
+}
+.props span {
+  font-variant-ligatures: none;
+  font-size: 12px;
+  color: var(--low);
+}
+.props em {
+  font-size: 12px;
+  color: var(--hot);
+}
+.props :is(p, small) {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--mid);
+  overflow-wrap: anywhere;
+}
+.op {
+  display: grid;
+  gap: 0 36px;
+}
+.op > header {
+  grid-column: 1 / -1;
+  color: var(--mid);
+}
+.op > header h2 {
+  margin: 2px 0 10px;
+  font-size: 20px;
+  color: var(--ink);
+  text-wrap: balance;
+}
+.op .where {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  margin-bottom: 8px;
+  color: var(--ink);
+}
+.op .where code {
+  font-size: 13px;
+}
+.op section {
+  margin-top: 26px;
+}
+.op section section {
+  margin-top: 12px;
+}
+.op h3 {
+  margin-bottom: 8px;
+}
+.op h4 {
+  margin-bottom: 6px;
+}
+.op-text,
+.op-code {
+  min-width: 0;
+  color: var(--mid);
+}
+.op-code h3,
+.op-text h3 {
+  color: var(--ink);
+}
+.op-code .row h3 {
+  margin: 0;
+}
+.try {
+  display: grid;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+.op .ok {
+  color: var(--good);
+}
+@container (min-width: 820px) {
+  .op {
+    grid-template-columns: minmax(0, 1fr) minmax(340px, 0.85fr);
+  }
 }
 
 /* Apps */
@@ -1814,6 +2096,7 @@ pre small {
   }
   .b.ghost:not(:disabled):hover,
   .ni:hover,
+  .toc a:hover,
   .cl button:hover {
     background: rgb(255 255 255 / 0.055);
     color: var(--ink);
@@ -1830,6 +2113,29 @@ pre small {
 }
 
 @media (max-width: 1180px) {
+  .docs {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+  .toc {
+    position: static;
+    max-height: none;
+  }
+  .toc .find {
+    position: static;
+  }
+  .toc .fold {
+    display: flex;
+    justify-content: space-between;
+    width: 100%;
+    margin-top: 8px;
+  }
+  .toc.open .fold .ic {
+    rotate: 180deg;
+  }
+  .toc:not(.open) nav {
+    display: none;
+  }
   .split {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1865,12 +2171,12 @@ pre small {
   .side .brand,
   .find,
   .host,
-  nav h6,
+  .side nav h6,
   .ni em,
   .ni:nth-of-type(n + 5):not(.more) {
     display: none;
   }
-  nav {
+  .side nav {
     margin: 0;
     grid-template-columns: repeat(5, 1fr);
   }
@@ -1893,6 +2199,10 @@ pre small {
   }
   .top {
     padding: 0 12px 0 16px;
+  }
+  .toc .find {
+    display: flex;
+    height: 42px;
   }
   .notice {
     padding-left: 16px;
@@ -2137,9 +2447,6 @@ pre small {
   }
   .bottom .b {
     flex: 1;
-  }
-  .ref details > div {
-    padding-left: 0;
   }
 }
 

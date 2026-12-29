@@ -17,9 +17,9 @@ docker compose up -d --build
 docker compose logs podkiln | grep "Setup code"
 ```
 
-`install.sh` writes `.env` with fresh secrets and the group ids of your machine. It never overwrites an existing file. Open `http://<address>:7070`, enter the setup code and choose a password.
+`install.sh` writes `.env` with fresh secrets and the group ids of your machine. It never overwrites an existing file. Open `http://<address>:7070`, enter the setup code and choose a password. Then continue with [Getting started](start.md).
 
-## Settings in `.env`
+## Settings in .env
 
 | Name                  | Meaning                                                               |
 | --------------------- | --------------------------------------------------------------------- |
@@ -29,9 +29,16 @@ docker compose logs podkiln | grep "Setup code"
 | `PODKILN_EXTRA_ROOTS` | More folders that pods may mount, separated by `:`                    |
 | `PODKILN_BIND`        | Address to listen on; `127.0.0.1` limits access to the machine itself |
 | `PODKILN_PORT`        | Port of the dashboard and API                                         |
-| `PODKILN_POD_PORTS`   | One port per pod with a web interface, for example `7100-7149`        |
+| `PODKILN_POD_PORTS`   | One port per pod with a web page, for example `7100-7149`             |
+| `PODKILN_HOST`        | Only for [HTTPS](https.md): the name or address you open              |
+| `PODKILN_HTTPS_PORT`  | Only for [HTTPS](https.md): the port, 443 by default                  |
+| `PODKILN_SECRET_KEY`  | Encrypts stored secrets. Never change it, and keep a copy.            |
+| `POSTGRES_PASSWORD`   | Password of the database, which only Podkiln can reach                |
+| `DOCKER_GID`          | Id of the group that owns `/var/run/docker.sock`                      |
 
-Run `docker compose up -d` after a change. Everything else is set in the dashboard.
+Run `docker compose up -d` after a change. Everything else is set in the [dashboard](settings.md).
+
+## More folders for pods
 
 `PODKILN_EXTRA_ROOTS` only works when Podkiln can see the folders too. Set it before the first run and `install.sh` prepares that:
 
@@ -46,31 +53,6 @@ services:
   podkiln:
     volumes:
       - /mnt/models:/mnt/models
-```
-
-## Updates
-
-```bash
-git pull
-docker compose up -d --build
-```
-
-The database is brought up to date at the start. Running pods keep running. Existing templates and pods stay as they are. Changes to a template reach a pod through **Take over template changes** in its menu.
-
-## Backups
-
-You need three things: the database, `.env` and the data folder. Without `PODKILN_SECRET_KEY` from `.env`, stored secrets cannot be read again.
-
-```bash
-docker compose exec -T db pg_dump -U podkiln podkiln > podkiln.sql
-```
-
-To restore it into a fresh installation with the same `.env`, load it before Podkiln starts for the first time:
-
-```bash
-docker compose up -d --wait db
-docker compose exec -T db psql -U podkiln podkiln < podkiln.sql
-docker compose up -d --build
 ```
 
 ## Processors with integrated AMD graphics
@@ -102,12 +84,21 @@ services:
 
 Choose the NVIDIA profile in your templates.
 
-## If something does not work
+## Trying it without a GPU
 
-| What you see                         | What to check                                                                                         |
-| ------------------------------------ | ----------------------------------------------------------------------------------------------------- |
-| Podkiln cannot reach Docker          | `DOCKER_GID` in `.env` must be the group of `/var/run/docker.sock`: `stat -c %g /var/run/docker.sock` |
-| A pod reports a GPU permission error | `PODKILN_GPU_GROUPS` must match `getent group video render`                                           |
-| Models cannot be saved               | The data folder must belong to user id 1000                                                           |
-| ROCm does not start in a pod         | Look for `/dev/kfd` on the host, then read the log of the pod                                         |
-| Less memory than expected            | [Processors with integrated AMD graphics](#processors-with-integrated-amd-graphics)                   |
+The demo simulates a machine with 128 GB and never touches your containers. Its passwords are public, so use it only for looking around.
+
+```bash
+docker compose -f compose.demo.yml up --build
+```
+
+Open `http://localhost:7070` and enter the setup code from the log.
+
+## Removing Podkiln
+
+Stop all pods in the dashboard first. The second command deletes the database for good; the data folder with your models stays.
+
+```bash
+docker compose down
+docker volume rm podkiln_db
+```

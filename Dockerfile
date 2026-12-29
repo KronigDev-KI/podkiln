@@ -12,6 +12,8 @@ RUN pnpm install --frozen-lockfile --filter "@podkiln/web..."
 COPY tsconfig.json ./
 COPY packages/shared packages/shared
 COPY packages/web packages/web
+# The wiki is part of the interface.
+COPY docs docs
 RUN pnpm build
 
 FROM deps AS server
@@ -19,6 +21,7 @@ RUN pnpm install --frozen-lockfile --prod --filter "@podkiln/server..."
 
 FROM node:26-alpine
 WORKDIR /app
+LABEL org.opencontainers.image.title=podkiln
 ENV NODE_ENV=production
 COPY --from=server /app ./
 COPY packages/shared packages/shared

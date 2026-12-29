@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef } from 'react';
+import { lazy, Suspense, useEffect, useRef } from 'react';
 import { Route, Switch } from 'wouter';
 import { useI18n } from './i18n/index.tsx';
 import { api, errorText, whenSignedOut } from './lib/api.ts';
@@ -11,13 +11,16 @@ import { Models } from './pages/Models.tsx';
 import { Overview } from './pages/Overview.tsx';
 import { PodPage } from './pages/PodForm.tsx';
 import { Pods } from './pages/Pods.tsx';
-import { Reference } from './pages/Reference.tsx';
 import { Settings } from './pages/Settings.tsx';
 import { TemplatePage } from './pages/TemplateForm.tsx';
 import { Templates } from './pages/Templates.tsx';
 import { Button, ButtonLink, Empty } from './ui/kit.tsx';
 import { Page, Shell } from './ui/Shell.tsx';
 import { AppState } from './ui/state.tsx';
+
+// Read now and then, so they are loaded only when somebody opens them.
+const Reference = lazy(async () => ({ default: (await import('./pages/Reference.tsx')).Reference }));
+const Wiki = lazy(async () => ({ default: (await import('./pages/Wiki.tsx')).Wiki }));
 
 type Status = { setUp: boolean; signedIn: boolean };
 
@@ -76,29 +79,38 @@ function Inside({ active }: { active: boolean }) {
   return (
     <AppState>
       <Shell active={active}>
-        <Switch>
-          <Route path="/" component={Overview} />
-          <Route path="/apps" component={Apps} />
-          <Route path="/apps/new">
-            <AppPage />
-          </Route>
-          <Route path="/apps/:id">{({ id }) => <AppPage id={id} />}</Route>
-          <Route path="/pods" component={Pods} />
-          <Route path="/pods/new">
-            <PodPage />
-          </Route>
-          <Route path="/pods/:id">{({ id }) => <PodPage id={id} />}</Route>
-          <Route path="/activity" component={Activity} />
-          <Route path="/templates" component={Templates} />
-          <Route path="/templates/new">
-            <TemplatePage />
-          </Route>
-          <Route path="/templates/:id">{({ id }) => <TemplatePage id={id} />}</Route>
-          <Route path="/models" component={Models} />
-          <Route path="/reference" component={Reference} />
-          <Route path="/settings" component={Settings} />
-          <Route component={NotFound} />
-        </Switch>
+        <Suspense fallback={<p className="empty wait" />}>
+          <Switch>
+            <Route path="/" component={Overview} />
+            <Route path="/apps" component={Apps} />
+            <Route path="/apps/new">
+              <AppPage />
+            </Route>
+            <Route path="/apps/:id">{({ id }) => <AppPage id={id} />}</Route>
+            <Route path="/pods" component={Pods} />
+            <Route path="/pods/new">
+              <PodPage />
+            </Route>
+            <Route path="/pods/:id">{({ id }) => <PodPage id={id} />}</Route>
+            <Route path="/activity" component={Activity} />
+            <Route path="/templates" component={Templates} />
+            <Route path="/templates/new">
+              <TemplatePage />
+            </Route>
+            <Route path="/templates/:id">{({ id }) => <TemplatePage id={id} />}</Route>
+            <Route path="/models" component={Models} />
+            <Route path="/wiki">
+              <Wiki />
+            </Route>
+            <Route path="/wiki/:page">{({ page }) => <Wiki page={page} />}</Route>
+            <Route path="/reference">
+              <Reference />
+            </Route>
+            <Route path="/reference/:id">{({ id }) => <Reference id={id} />}</Route>
+            <Route path="/settings" component={Settings} />
+            <Route component={NotFound} />
+          </Switch>
+        </Suspense>
       </Shell>
     </AppState>
   );

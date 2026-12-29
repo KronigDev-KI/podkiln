@@ -6,11 +6,27 @@ import type { FoundKey } from '../auth/keys.ts';
 import type { StartRequest } from '../coordinator/coordinator.ts';
 import type { Kiln } from '../kiln.ts';
 import type { AppView } from '../services/apps.ts';
+import { ControlApp, ControlRequest, Event, Memory, Released } from './answers.ts';
 import { onAbort, openStream } from './sse.ts';
 
-const Slug = z.strictObject({ slug: z.string().max(40) });
-const Id = z.strictObject({ id: z.uuid() });
-const Activate = z.strictObject({ pod: z.string().max(80).optional() }).nullish();
+const Slug = z.strictObject({
+  slug: z
+    .string()
+    .max(40)
+    .describe('Short name of the app')
+    .meta({ examples: ['storyteller'] }),
+});
+const Id = z.strictObject({ id: z.uuid().describe('Id of the request') });
+const Activate = z
+  .strictObject({
+    pod: z
+      .string()
+      .max(80)
+      .optional()
+      .describe('Id or name of the pod. Without it, the selected pod starts.')
+      .meta({ examples: ['Ember 24B'] }),
+  })
+  .nullish();
 type Slug = z.infer<typeof Slug>;
 type Id = z.infer<typeof Id>;
 
@@ -78,7 +94,15 @@ export function controlRoutes(kiln: Kiln, guard: Guard): FastifyPluginAsync {
 
     app.get<{ Params: Slug }>(
       '/apps/:slug',
-      { schema: { tags, summary: 'The app, its selected pod and the pods to choose from', params: Slug } },
+      {
+        schema: {
+          tags,
+          summary: 'The app, its selected pod and the pods to choose from',
+          response: { 200: ControlApp },
+          errors: ['forbidden', 'app_not_found'],
+          params: Slug,
+        },
+      },
       async (req) => {
         const a = await appFor(req);
         const list = (await pods.list()).filter((p) => a.podIds.includes(p.id));
@@ -103,7 +127,9 @@ export function controlRoutes(kiln: Kiln, guard: Guard): FastifyPluginAsync {
       {
         schema: {
           tags,
-          summary: 'Select a pod by id or name and start it; follow the returned request',
+          summary: 'Select a pod by id or name and start it',
+          response: { 202: ControlRequest },
+          errors: ['forbidden', 'pod_not_allowed', 'app_not_found', 'pod_not_found'],
           params: Slug,
           body: Activate,
         },
@@ -124,7 +150,13 @@ export function controlRoutes(kiln: Kiln, guard: Guard): FastifyPluginAsync {
     app.post<{ Params: Slug }>(
       '/apps/:slug/release',
       {
-        schema: { tags, summary: 'Say that the pod is no longer needed, so others may have its memory', params: Slug },
+        schema: {
+          tags,
+          summary: 'Say that the pod is no longer needed, so others may have its memory',
+          response: { 200: Released },
+          errors: ['forbidden', 'app_not_found'],
+          params: Slug,
+        },
       },
       async (req) => {
         const a = await appFor(req);
@@ -136,12 +168,28 @@ export function controlRoutes(kiln: Kiln, guard: Guard): FastifyPluginAsync {
 
     app.get<{ Params: Id }>(
       '/requests/:id',
-      { schema: { tags, summary: 'Follow a start request', params: Id } },
+      {
+        schema: {
+          tags,
+          summary: 'Follow a start request',
+          response: { 200: ControlRequest },
+          errors: ['request_not_found'],
+          params: Id,
+        },
+      },
       async (req) => show(await requestFor(req), caller(req)),
     );
     app.delete<{ Params: Id }>(
       '/requests/:id',
-      { schema: { tags, summary: 'Cancel a start request', params: Id } },
+      {
+        schema: {
+          tags,
+          summary: 'Cancel a start request',
+          response: { 200: ControlRequest },
+          errors: ['request_not_found'],
+          params: Id,
+        },
+      },
       async (req) => {
         const r = await requestFor(req);
         await coordinator.cancel(r.id);
@@ -149,14 +197,18 @@ export function controlRoutes(kiln: Kiln, guard: Guard): FastifyPluginAsync {
       },
     );
 
-    app.get('/memory', { schema: { tags, summary: 'Memory for pods: total, free and in use' } }, async (req) => {
-      const memory = await occupied(await visible(caller(req)));
-      return { ...memory, pods: memory.pods.map(anonymous) };
-    });
+    app.get(
+      '/memory',
+      { schema: { tags, summary: 'Memory for pods: total, free and in use', response: { 200: Memory } } },
+      async (req) => {
+        const memory = await occupied(await visible(caller(req)));
+        return { ...memory, pods: memory.pods.map(anonymous) };
+      },
+    );
 
     app.get(
       '/events',
-      { schema: { tags, summary: 'What happens to your pods and requests (event stream)' } },
+      { schema: { tags, summary: 'What happens to your pods and requests (event stream)', stream: Event } },
       async (req, reply) => {
         const key = caller(req);
         const ids = await visible(key);

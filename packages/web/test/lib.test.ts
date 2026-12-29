@@ -5,7 +5,6 @@ import { en } from '../src/i18n/en.ts';
 import { allocate, gridFor, largest, wanted } from '../src/lib/cells.ts';
 import { linePath } from '../src/lib/chart.ts';
 import { duration, formatter } from '../src/lib/format.ts';
-import { example, groups } from '../src/lib/openapi.ts';
 import { podColors } from '../src/lib/palette.ts';
 import { withProgress } from '../src/lib/progress.ts';
 import { sseLines } from '../src/lib/stream.ts';
@@ -146,28 +145,6 @@ test('five pods are all named, of more only the four largest', () => {
   // The order stays, so nothing jumps around when a value changes a little.
   expect(shown.map(size)).toEqual([9, 7, 5, 8]);
   expect(rest.map(size)).toEqual([3, 1]);
-});
-
-test('the API page puts what programs need first and shows bodies in the right shape', () => {
-  const body = {
-    type: 'object',
-    properties: {
-      name: { type: 'string' },
-      kind: { enum: ['a', 'b'] },
-      ids: { type: 'array', items: { type: 'integer' } },
-    },
-  };
-  const doc = {
-    paths: {
-      '/login': { post: { tags: ['auth'], summary: 'In' } },
-      '/pods': { post: { tags: ['pods'], requestBody: { content: { 'application/json': { schema: body } } } } },
-      '/v1': { get: { tags: ['control'], parameters: [{ in: 'query', name: 'limit' }] } },
-    },
-  };
-  const all = groups(doc);
-  expect(all.map((g) => g.tag)).toEqual(['control', 'pods', 'auth']);
-  expect(all[0]?.operations[0]?.query).toEqual(['limit']);
-  expect(example(all[1]?.operations[0]?.body ?? {})).toEqual({ name: 'string', kind: 'a | b', ids: [0] });
 });
 
 test('sizes of files', () => {
