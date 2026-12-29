@@ -1,0 +1,27 @@
+{
+  "name": "@podkiln/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/main.ts"
+  },
+  "dependencies": {
+    "@fastify/cookie": "11.1.6",
+    "@fastify/rate-limit": "11.3.1",
+    "@fastify/swagger": "9.10.0",
+    "@podkiln/shared": "workspace:*",
+    "dockerode": "5.0.1",
+    "drizzle-orm": "0.45.4",
+    "fastify": "5.12.10",
+    "postgres": "4.4.0",
+    "undici": "8.14.1",
+    "ws": "8.23.4",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/dockerode": "4.0.2",
+    "@types/ws": "8.18.2",
+    "drizzle-kit": "0.31.11"
+  }
+}

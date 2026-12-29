@@ -1,0 +1,9 @@
+packages:
+  - packages/*
+
+# No dependency may run install scripts. None of these needs one.
+allowBuilds:
+  cpu-features: false
+  esbuild: false
+  protobufjs: false
+  ssh2: false

@@ -1,0 +1,10 @@
+# Real PostgreSQL for the test suite. Data lives in memory and is lost on stop.
+name: podkiln-test
+services:
+  db:
+    image: postgres:19-alpine
+    environment: { POSTGRES_PASSWORD: test }
+    command: postgres -c fsync=off -c full_page_writes=off
+    tmpfs: /var/lib/postgresql
+    ports: ["127.0.0.1:55432:5432"]
+    healthcheck: { test: pg_isready -U postgres, interval: 1s, retries: 30 }

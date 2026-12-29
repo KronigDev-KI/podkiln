@@ -1,0 +1,40 @@
+name: podkiln
+services:
+  podkiln:
+    build: .
+    image: podkiln:local
+    restart: unless-stopped
+    depends_on: { db: { condition: service_healthy } }
+    environment:
+      DATABASE_URL: postgres://podkiln:${POSTGRES_PASSWORD:?run scripts/install.sh first}@db:5432/podkiln
+      PODKILN_SECRET_KEY: ${PODKILN_SECRET_KEY:?run scripts/install.sh first}
+      PODKILN_DATA_DIR: ${PODKILN_DATA_DIR:-/srv/podkiln}
+      PODKILN_EXTRA_ROOTS: ${PODKILN_EXTRA_ROOTS:-}
+      PODKILN_POD_PORTS: ${PODKILN_POD_PORTS:-7100-7149}
+    ports:
+      - ${PODKILN_BIND:-0.0.0.0}:${PODKILN_PORT:-7070}:7070
+      - ${PODKILN_BIND:-0.0.0.0}:${PODKILN_POD_PORTS:-7100-7149}:${PODKILN_POD_PORTS:-7100-7149}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Same path inside and outside, so mounts of pods can be checked.
+      - ${PODKILN_DATA_DIR:-/srv/podkiln}:${PODKILN_DATA_DIR:-/srv/podkiln}
+    # Group that owns the Docker socket on the host.
+    group_add: ["${DOCKER_GID:-0}"]
+    networks: [internal, pods]
+
+  db:
+    image: postgres:19-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: podkiln
+      POSTGRES_DB: podkiln
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run scripts/install.sh first}
+    volumes: [db:/var/lib/postgresql]
+    healthcheck: { test: pg_isready -U podkiln, interval: 5s, timeout: 3s, retries: 20 }
+    networks: [internal]
+
+networks:
+  internal: { internal: true }
+  pods: { name: podkiln-pods }
+volumes:
+  db:
