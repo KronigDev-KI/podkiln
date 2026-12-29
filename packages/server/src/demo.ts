@@ -4,12 +4,12 @@ import type { Kiln } from './kiln.ts';
 
 const GB = 1024;
 const PODS = [
-  { key: 'cinder', name: 'Cinder 70B', gb: 46, template: 'text' },
-  { key: 'ember', name: 'Ember 24B', gb: 19, template: 'text' },
-  { key: 'image', name: 'Image Studio', gb: 24, template: 'image' },
-  { key: 'video', name: 'Video Studio', gb: 52, template: 'image' },
-  { key: 'coder', name: 'Coder 32B', gb: 26, template: 'code' },
-  { key: 'mini', name: 'Coder 8B', gb: 8, template: 'code' },
+  { key: 'cinder', name: 'Cinder 70B', gb: 46, template: 'text', model: 'Cinder-70B-Q4_K_M' },
+  { key: 'ember', name: 'Ember 24B', gb: 19, template: 'text', model: 'Ember-24B-Q5_K_M' },
+  { key: 'image', name: 'Image Studio', gb: 24, template: 'image', model: null },
+  { key: 'video', name: 'Video Studio', gb: 52, template: 'image', model: null },
+  { key: 'coder', name: 'Coder 32B', gb: 26, template: 'code', model: 'Coder-32B-Q5_K_M' },
+  { key: 'mini', name: 'Coder 8B', gb: 8, template: 'code', model: 'Coder-8B-Q4_K_M' },
 ] as const;
 const APPS = [
   { name: 'Storyteller', slug: 'storyteller', pods: ['cinder', 'ember'], policy: null },
@@ -27,7 +27,8 @@ export async function seedDemo(kiln: Kiln): Promise<void> {
   if (!first || (await kiln.pods.list()).length > 0) return;
 
   const make = async (name: string, icon: string, adapter: 'koboldcpp' | 'comfyui', container: number) => {
-    const spec = { image: `example/${adapter}:1`, icon, adapter, ports: [{ container, web: true }] };
+    const modelRoles = adapter === 'koboldcpp' ? ['text'] : [];
+    const spec = { image: `example/${adapter}:1`, icon, adapter, modelRoles, ports: [{ container, web: true }] };
     return (await kiln.templates.create({ name, spec } as never)).id;
   };
   const templates = {
@@ -35,9 +36,13 @@ export async function seedDemo(kiln: Kiln): Promise<void> {
     code: await make('Code model', 'code', 'koboldcpp', 5001),
     image: await make('Image workflow', 'image', 'comfyui', 8188),
   };
+  await kiln.models.scan();
+  const { models: files } = await kiln.models.overview();
   const ids: Record<string, string> = {};
   for (const p of PODS) {
-    const input = { name: p.name, templateId: templates[p.template], manualMB: p.gb * GB };
+    const file = files.find((m) => m.name === p.model);
+    const models = file ? [{ modelId: file.id, role: 'text' }] : [];
+    const input = { name: p.name, templateId: templates[p.template], manualMB: p.gb * GB, models };
     ids[p.key] = (await kiln.pods.create(input as never)).id;
   }
   for (const { name, slug, pods, policy } of APPS) {
@@ -58,11 +63,11 @@ export async function seedDemo(kiln: Kiln): Promise<void> {
 
 /** Lets the first running text pod write now and then, so a demo has something to show. */
 export function keepDemoBusy(kiln: Kiln): () => void {
-  let round = 0;
+  const since = Date.now();
   let running = false;
   const timer = setInterval(async () => {
-    // Works for about 40 seconds, then rests for 20.
-    if (running || ++round % 30 >= 20) return;
+    // Works for 40 seconds without a gap, then rests for 20.
+    if (running || (Date.now() - since) % 60_000 >= 40_000) return;
     running = true;
     try {
       const pods = (await kiln.pods.list()).filter((p) => p.state === 'ready' && p.adapter === 'koboldcpp');
@@ -73,6 +78,6 @@ export function keepDemoBusy(kiln: Kiln): () => void {
     } finally {
       running = false;
     }
-  }, 2000);
+  }, 100);
   return () => clearInterval(timer);
 }

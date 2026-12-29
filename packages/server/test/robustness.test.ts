@@ -2,6 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { PodkilnError } from '@podkiln/shared';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { createKiln } from '../src/kiln.ts';
+import { DemoStore } from '../src/models/demo.ts';
 import { type TestKiln, testKiln } from './helpers/kiln.ts';
 
 let k: TestKiln;
@@ -157,6 +158,7 @@ test('a pod that cannot be read does not keep Podkiln from starting', async () =
     db: k.db,
     runtime: k.sim,
     probe: k.probe,
+    store: new DemoStore({ files: {} }),
     secretKey: Buffer.alloc(32),
     mountRoots: ['/x'],
     podPorts: { from: 0, to: 0 },

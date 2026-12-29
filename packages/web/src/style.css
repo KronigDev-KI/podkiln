@@ -419,7 +419,7 @@ nav h6 {
   background: var(--p3);
   color: var(--ink);
 }
-input:not([type="checkbox"]),
+input:not([type="checkbox"], [type="radio"]),
 textarea,
 select {
   width: 100%;
@@ -455,7 +455,8 @@ select:disabled {
 [aria-invalid="true"]:not([type="checkbox"]) {
   box-shadow: inset 0 0 0 1px var(--bad);
 }
-input[type="checkbox"] {
+input[type="checkbox"],
+input[type="radio"] {
   width: 16px;
   height: 16px;
   margin: 0;
@@ -979,6 +980,35 @@ time {
   margin-bottom: 10px;
 }
 
+.size {
+  color: var(--mid);
+  white-space: nowrap;
+}
+.loads {
+  margin: 20px 0 28px;
+}
+.loads h2 {
+  margin-bottom: 10px;
+}
+.load .track {
+  height: 4px;
+  margin: 8px 0 7px;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 0.08);
+  overflow: hidden;
+}
+.load .track i {
+  display: block;
+  height: 100%;
+  background: var(--ink);
+  transform-origin: left;
+  transition: transform 1s linear;
+}
+.load .queued i,
+.load .failed i {
+  background: var(--low);
+}
+
 /* Apps */
 .app {
   min-width: 0;
@@ -1401,6 +1431,20 @@ pre small {
 .ch em {
   color: var(--mid);
   white-space: nowrap;
+}
+.dlg form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.dlg .facts code {
+  display: block;
+}
+.dlg .facts pre {
+  max-height: 160px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .secret {
   padding: 8px 8px 8px 12px;
@@ -1986,14 +2030,14 @@ pre small {
     transform: translateX(18px);
   }
   /* Below 16px iOS zooms into the page when a field gets the focus. */
-  input:not([type="checkbox"]),
+  input:not([type="checkbox"], [type="radio"]),
   textarea,
   select,
   input.mono,
   textarea.mono {
     font-size: 16px;
   }
-  input:not([type="checkbox"]),
+  input:not([type="checkbox"], [type="radio"]),
   select {
     height: 42px;
   }
@@ -2031,6 +2075,9 @@ pre small {
   }
   .bottom p {
     flex-basis: 100%;
+  }
+  .bottom .b {
+    flex: 1;
   }
 }
 

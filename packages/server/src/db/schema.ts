@@ -1,3 +1,4 @@
+import type { RemoteFile } from '@podkiln/shared';
 import {
   type AnyPgColumn,
   bigint,
@@ -88,6 +89,22 @@ export const models = pgTable('models', {
   sizeBytes: bigint('size_bytes', { mode: 'number' }).notNull(),
   source: text(),
   sha256: text(),
+  /** Known, but no longer in the folder. */
+  missing: boolean().notNull().default(false),
+  createdAt: createdAt(),
+});
+
+export const downloadState = pgEnum('download_state', ['queued', 'running', 'checking', 'failed']);
+/** Only what is still to do. A finished download becomes a model. */
+export const downloads = pgTable('downloads', {
+  id: uuid().primaryKey().defaultRandom(),
+  name: text().notNull(),
+  folder: text().notNull(),
+  files: jsonb().$type<RemoteFile[]>().notNull(),
+  state: downloadState().notNull().default('queued'),
+  error: text(),
+  receivedBytes: bigint('received_bytes', { mode: 'number' }).notNull().default(0),
+  totalBytes: bigint('total_bytes', { mode: 'number' }),
   createdAt: createdAt(),
 });
 

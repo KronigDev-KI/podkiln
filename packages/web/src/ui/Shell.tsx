@@ -1,4 +1,5 @@
 import {
+  Boxes,
   Container,
   Ellipsis,
   FileCog,
@@ -20,13 +21,14 @@ import { Button } from './kit.tsx';
 import { Palette } from './Palette.tsx';
 import { useAppState } from './state.tsx';
 
-export type PageKey = 'overview' | 'apps' | 'pods' | 'activity' | 'templates' | 'settings';
+export type PageKey = 'overview' | 'apps' | 'pods' | 'activity' | 'templates' | 'models' | 'settings';
 export const PAGES: { key: PageKey; href: string; icon: LucideIcon }[] = [
   { key: 'overview', href: '/', icon: House },
   { key: 'apps', href: '/apps', icon: Layers },
   { key: 'pods', href: '/pods', icon: Container },
   { key: 'activity', href: '/activity', icon: History },
   { key: 'templates', href: '/templates', icon: FileCog },
+  { key: 'models', href: '/models', icon: Boxes },
   { key: 'settings', href: '/settings', icon: Settings2 },
 ];
 

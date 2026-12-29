@@ -1,4 +1,5 @@
 import type { ErrorCode } from './errors.ts';
+import type { DownloadState } from './models.ts';
 import type { PodState } from './schemas.ts';
 
 export type RequestState = 'waiting' | 'needs_confirmation' | 'starting' | 'ready' | 'failed' | 'cancelled' | 'expired';
@@ -14,4 +15,14 @@ export type PodkilnEvent =
       state: RequestState;
       error?: ErrorCode | null;
     }
+  | {
+      type: 'download';
+      downloadId: string;
+      state: DownloadState;
+      receivedBytes: number;
+      totalBytes: number | null;
+      bytesPerSec: number;
+    }
+  /** Something was added, finished, failed or removed. */
+  | { type: 'models' }
   | { type: 'metrics'; sample: unknown };

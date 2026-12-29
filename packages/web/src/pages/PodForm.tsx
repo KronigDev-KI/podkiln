@@ -1,11 +1,11 @@
-import { PodSpec } from '@podkiln/shared';
+import { type ModelRole, PodSpec } from '@podkiln/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useLocation, useSearchParams } from 'wouter';
 import { useI18n } from '../i18n/index.tsx';
 import { api } from '../lib/api.ts';
-import { refresh, usePods, useTemplates } from '../lib/data.ts';
-import type { Pod, Template } from '../lib/types.ts';
+import { refresh, useApps, useModels, usePods, useTemplates } from '../lib/data.ts';
+import type { App, Model, Pod, Template } from '../lib/types.ts';
 import { type Errors, validate } from '../lib/validate.ts';
 import { EnvEditor, envRow, toEnv } from '../ui/EnvEditor.tsx';
 import { Form, Section, showFirstError } from '../ui/Form.tsx';
@@ -18,8 +18,13 @@ export function PodPage({ id }: { id?: string }) {
   const { t } = useI18n();
   const pods = usePods();
   const templates = useTemplates();
+  const models = useModels();
+  const apps = useApps();
+  const [search] = useSearchParams();
+  const app = id ? undefined : apps.data?.find((a) => a.id === search.get('app'));
   const pod = pods.data?.find((p) => p.id === id);
-  const query = { isPending: pods.isPending || templates.isPending, error: pods.error ?? templates.error };
+  const all = [pods, templates, models, apps];
+  const query = { isPending: all.some((q) => q.isPending), error: all.find((q) => q.error)?.error ?? null };
   return (
     <Page title={id ? t.pods.edit : t.pods.new}>
       <Loaded query={query}>
@@ -34,14 +39,35 @@ export function PodPage({ id }: { id?: string }) {
             </ButtonLink>
           </Empty>
         ) : (
-          <PodForm key={id} pod={pod} templates={templates.data ?? []} />
+          <PodForm key={id} pod={pod} app={app} templates={templates.data ?? []} library={models.data?.models ?? []} />
         )}
       </Loaded>
     </Page>
   );
 }
 
-function PodForm({ pod, templates }: { pod: Pod | undefined; templates: Template[] }) {
+/** Models from the folder made for a role come first; any other can still be chosen. */
+const FOLDERS: Record<ModelRole, string[]> = {
+  text: ['text'],
+  mmproj: ['mmproj'],
+  vae: ['vae'],
+  image: ['checkpoints', 'diffusion_models'],
+  other: [],
+};
+const suits = (role: ModelRole, m: Model) => FOLDERS[role].includes(m.path.split('/')[0] ?? '');
+
+function PodForm({
+  pod,
+  app,
+  templates,
+  library,
+}: {
+  pod: Pod | undefined;
+  /** The new pod is for this app. */
+  app: App | undefined;
+  templates: Template[];
+  library: Model[];
+}) {
   const { t, f } = useI18n();
   const client = useQueryClient();
   const toast = useToast();
@@ -51,7 +77,8 @@ function PodForm({ pod, templates }: { pod: Pod | undefined; templates: Template
   const [name, setName] = useState(pod?.name ?? '');
   const [templateId, setTemplateId] = useState(pod?.templateId ?? search.get('template') ?? templates[0]?.id ?? '');
   const [env, setEnv] = useState(() => (pod?.env ?? []).map(envRow));
-  const [envChanged, setEnvChanged] = useState(false);
+  const [configChanged, setConfigChanged] = useState(false);
+  const [models, setModels] = useState(() => (pod?.models ?? []).map((m) => ({ modelId: m.id, role: m.role })));
   const [manual, setManual] = useState(pod ? pod.manualMB !== null : false);
   const template = templates.find((x) => x.id === templateId);
   const [gb, setGb] = useState<number | null>(
@@ -65,6 +92,11 @@ function PodForm({ pod, templates }: { pod: Pod | undefined; templates: Template
   const [busy, setBusy] = useState(false);
 
   const running = pod !== undefined && pod.state !== 'stopped' && pod.state !== 'error';
+  // A pod keeps the roles it was made with, even when its template is gone.
+  const roles = [...new Set([...(template?.spec.modelRoles ?? []), ...models.map((m) => m.role)])];
+  const files = models.reduce((sum, m) => sum + (library.find((x) => x.id === m.modelId)?.sizeBytes ?? 0), 0);
+  // The same estimate the server makes.
+  const estimate = (template?.spec.memoryMB ?? 0) + Math.ceil((files * 1.08) / 1024 ** 2);
   const inherited = template?.spec.env.filter((e) => !env.some((own) => own.name === e.name)) ?? [];
 
   const save = async () => {
@@ -76,7 +108,6 @@ function PodForm({ pod, templates }: { pod: Pod | undefined; templates: Template
       idleStopSec: autoStop ? seconds(stopMin) : null,
       manualMB: manual ? (gb === null ? Number.NaN : Math.round(gb * 1024)) : null,
     };
-    const models = pod?.models.map((m) => ({ modelId: m.id, role: m.role })) ?? [];
     // The template of an existing pod may be gone; it is not sent then.
     const known = templateId || '00000000-0000-4000-8000-000000000000';
     const checked = validate(PodSpec, { ...patch, templateId: known, env: toEnv(env), models }, t);
@@ -88,15 +119,21 @@ function PodForm({ pod, templates }: { pod: Pod | undefined; templates: Template
     setBusy(true);
     try {
       if (pod) {
-        if (envChanged) await api.put(`/admin/pods/${pod.id}/config`, { env: toEnv(env), models });
+        if (configChanged) await api.put(`/admin/pods/${pod.id}/config`, { env: toEnv(env), models });
         await api.patch(`/admin/pods/${pod.id}`, { ...patch, name: checked.data.name });
         toast.info(t.common.saved);
         select(pod.id);
       } else {
-        select((await api.post<Pod>('/admin/pods', checked.data)).id);
+        const made = await api.post<Pod>('/admin/pods', checked.data);
+        if (app) {
+          const { name, slug, policy, wakeOnRequest, defaultPodId } = app;
+          const podIds = [...app.podIds, made.id];
+          const spec = { name, slug, policy, wakeOnRequest, podIds, defaultPodId: defaultPodId ?? made.id };
+          await api.put(`/admin/apps/${app.id}`, spec);
+        } else select(made.id);
       }
-      await refresh(client);
-      navigate('/pods');
+      await refresh(client, ['pods', 'host', 'apps', 'audit', 'models']);
+      navigate(app ? '/apps' : '/pods');
     } catch (e) {
       toast.error(e);
       setBusy(false);
@@ -105,7 +142,7 @@ function PodForm({ pod, templates }: { pod: Pod | undefined; templates: Template
 
   return (
     <Form
-      back="/pods"
+      back={app ? '/apps' : '/pods'}
       busy={busy}
       errors={errors}
       submit={pod ? t.common.save : t.common.create}
@@ -125,6 +162,7 @@ function PodForm({ pod, templates }: { pod: Pod | undefined; templates: Template
                 onChange={(e) => {
                   setTemplateId(e.target.value);
                   const next = templates.find((x) => x.id === e.target.value);
+                  setModels(models.filter((m) => next?.spec.modelRoles.includes(m.role)));
                   if (!manual && next) setGb(Math.round((next.spec.memoryMB / 1024) * 10) / 10);
                 }}
               />
@@ -132,6 +170,36 @@ function PodForm({ pod, templates }: { pod: Pod | undefined; templates: Template
           </Field>
         )}
       </Section>
+      {roles.length > 0 && (
+        <Section title={t.nav.models} lead={running ? t.pods.stopFirst : t.podForm.modelsLead}>
+          {roles.map((role) => {
+            const mine = models.find((m) => m.role === role)?.modelId ?? '';
+            const usable = library.filter((m) => !m.missing || m.id === mine);
+            const sorted = [...usable.filter((m) => suits(role, m)), ...usable.filter((m) => !suits(role, m))];
+            return (
+              <Field key={role} label={t.templateForm.role[role]}>
+                {(p) => (
+                  <Select
+                    {...p}
+                    disabled={running}
+                    options={{
+                      '': t.podForm.noModel,
+                      ...Object.fromEntries(sorted.map((m) => [m.id, `${m.name} (${f.bytes(m.sizeBytes)})`])),
+                    }}
+                    value={mine}
+                    onChange={(e) => {
+                      const others = models.filter((m) => m.role !== role);
+                      setModels(e.target.value ? [...others, { modelId: e.target.value, role }] : others);
+                      setConfigChanged(true);
+                    }}
+                  />
+                )}
+              </Field>
+            );
+          })}
+          {library.length === 0 && <p className="empty">{t.podForm.noModels}</p>}
+        </Section>
+      )}
       <Section title={t.podForm.env} lead={running ? t.pods.stopFirst : t.podForm.envLead}>
         <EnvEditor
           rows={env}
@@ -139,7 +207,7 @@ function PodForm({ pod, templates }: { pod: Pod | undefined; templates: Template
           error={errors.env}
           onChange={(rows) => {
             setEnv(rows);
-            setEnvChanged(true);
+            setConfigChanged(true);
           }}
         />
         {inherited.length > 0 && (
@@ -156,7 +224,7 @@ function PodForm({ pod, templates }: { pod: Pod | undefined; templates: Template
                   aria-label={`${t.podForm.override} ${e.name}`}
                   onClick={() => {
                     setEnv([...env, envRow({ name: e.name, kind: e.kind, value: e.value ?? '' })]);
-                    setEnvChanged(true);
+                    setConfigChanged(true);
                   }}
                 >
                   {t.podForm.override}
@@ -176,7 +244,7 @@ function PodForm({ pod, templates }: { pod: Pod | undefined; templates: Template
           <p className="ro">
             {pod
               ? `${f.gb(pod.need.mb)}, ${t.pods.source[pod.need.source]}`
-              : `${f.gb(template?.spec.memoryMB)}, ${t.pods.source.estimate}`}
+              : `${f.gb(estimate)}, ${t.pods.source.estimate}`}
           </p>
         )}
       </Section>

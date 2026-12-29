@@ -14,6 +14,12 @@ export function formatter(lang: Lang) {
       if (mb > 0 && mb < 1024) return `${num(mb)} MB`;
       return `${num(mb / 1024, mb < 10_240 ? 1 : 0)} GB`;
     },
+    bytes(n: number | null | undefined): string {
+      if (n === null || n === undefined) return DASH;
+      if (n < 1024 ** 2) return `${num(Math.ceil(n / 1024))} KB`;
+      if (n >= 1024 ** 4) return `${num(n / 1024 ** 4, 1)} TB`;
+      return this.gb(n / 1024 ** 2);
+    },
     time: (at: string | number | Date) =>
       new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit' }).format(new Date(at)),
     dateTime: (at: string | number | Date) =>

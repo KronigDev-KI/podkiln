@@ -15,11 +15,12 @@ const config = loadConfig(process.env);
 const db = createDb(config.databaseUrl);
 await migrate(db);
 
-const { runtime, probe } = await openMachine(config);
+const { runtime, probe, store } = await openMachine(config);
 const kiln = await createKiln({
   db,
   runtime,
   probe,
+  store,
   secretKey: config.secretKey,
   mountRoots: config.mountRoots,
   podPorts: config.podPorts,

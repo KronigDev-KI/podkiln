@@ -5,6 +5,8 @@ import type { PodkilnEvent } from '@podkiln/shared';
 import { adapters } from '../../src/adapters/index.ts';
 import { createSimulatedProbe } from '../../src/host/simulated.ts';
 import { createKiln, type Kiln } from '../../src/kiln.ts';
+import { DemoStore } from '../../src/models/demo.ts';
+import type { ModelStore } from '../../src/models/types.ts';
 import { SimulatedRuntime } from '../../src/runtime/simulated.ts';
 import { withTestDb } from './db.ts';
 
@@ -24,11 +26,13 @@ export type TestKiln = Kiln & {
 /** Podkiln on a simulated 128 GB machine with a real database and a clock the test controls. */
 export async function testKiln({
   podPorts = { from: 0, to: 0 },
+  store = new DemoStore({ files: {}, bytesPerSec: Number.POSITIVE_INFINITY }),
   ...options
 }: {
   loadMs?: number;
   tokenMs?: number;
   podPorts?: { from: number; to: number };
+  store?: ModelStore;
 } = {}): Promise<TestKiln> {
   const ctx = await withTestDb();
   const sim = new SimulatedRuntime({ totalMB: 128_000, loadMs: 0, ...options });
@@ -40,6 +44,7 @@ export async function testKiln({
     const kiln = await createKiln({
       db: ctx.db,
       runtime: sim,
+      store,
       probe: createSimulatedProbe(sim),
       secretKey,
       mountRoots: [join(tmpdir(), 'podkiln-test-data')],

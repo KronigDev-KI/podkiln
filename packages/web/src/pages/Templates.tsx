@@ -8,6 +8,7 @@ import { useI18n } from '../i18n/index.tsx';
 import { api } from '../lib/api.ts';
 import { refresh, useTemplates } from '../lib/data.ts';
 import type { Template } from '../lib/types.ts';
+import { ImportDialog } from '../ui/ImportDialog.tsx';
 import { Button, ButtonLink, Confirm, Empty, Glyph, IconButton, Loaded } from '../ui/kit.tsx';
 import { Page } from '../ui/Shell.tsx';
 import { useToast } from '../ui/toast.tsx';
@@ -19,6 +20,7 @@ export function Templates() {
   const [, navigate] = useLocation();
   const templates = useTemplates();
   const [gone, setGone] = useState<Template | null>(null);
+  const [incoming, setIncoming] = useState<TemplateExport | null>(null);
   const file = useRef<HTMLInputElement>(null);
 
   const load = async (picked: File) => {
@@ -29,8 +31,11 @@ export function Templates() {
         .catch(() => null),
     );
     if (!parsed.success) return toast.error(t.templates.badFile);
+    setIncoming(parsed.data);
+  };
+  const accept = async () => {
     try {
-      await api.post('/admin/templates/import', parsed.data);
+      await api.post('/admin/templates/import', incoming);
       await refresh(client, ['templates']);
       toast.info(t.templates.imported);
     } catch (e) {
@@ -125,6 +130,7 @@ export function Templates() {
           </>
         )}
       </Loaded>
+      {incoming && <ImportDialog file={incoming} onClose={() => setIncoming(null)} onConfirm={accept} />}
       <Confirm
         open={gone !== null}
         title={t.templates.deleteTitle(gone?.name ?? '')}

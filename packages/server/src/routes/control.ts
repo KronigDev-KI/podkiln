@@ -163,7 +163,7 @@ export function controlRoutes(kiln: Kiln, guard: Guard): FastifyPluginAsync {
         const concerns = (e: PodkilnEvent) => {
           if (key.scope === 'admin') return true;
           if (e.type === 'request') return e.appId === key.appId;
-          return e.type !== 'metrics' && Boolean(ids?.has(e.podId));
+          return 'podId' in e && Boolean(ids?.has(e.podId));
         };
         const stream = openStream(reply);
         const stop = events.subscribe((e) => {

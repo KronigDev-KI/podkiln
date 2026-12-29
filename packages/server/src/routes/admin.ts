@@ -1,4 +1,13 @@
-import { AppSpec, PodkilnError, PodPatch, PodSpec, Settings, TemplateExport, TemplateInput } from '@podkiln/shared';
+import {
+  AppSpec,
+  DownloadInput,
+  PodkilnError,
+  PodPatch,
+  PodSpec,
+  Settings,
+  TemplateExport,
+  TemplateInput,
+} from '@podkiln/shared';
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import type { Guard } from '../auth/guard.ts';
@@ -25,7 +34,7 @@ const KeyInput = z
   });
 
 export function adminRoutes(kiln: Kiln, keys: KeyService, guard: Guard, ports: PortManager): FastifyPluginAsync {
-  const { templates, pods, apps, coordinator, settings, audit } = kiln;
+  const { templates, pods, apps, models, coordinator, settings, audit } = kiln;
 
   /** Starts by hand: anything that would stop another pod comes back as a question. */
   async function startByHand(podId: string, appId: string | null, reply: FastifyReply) {
@@ -249,6 +258,59 @@ export function adminRoutes(kiln: Kiln, keys: KeyService, guard: Guard, ports: P
         '/apps/:id/endpoint',
         { schema: { tags, summary: 'Replace the secret address; the old one stops working', params: Id } },
         async (req) => ({ path: `/e/${await apps.rotateEndpoint(req.params.id)}` }),
+      );
+    }
+
+    // Models
+    {
+      const tags = ['models'];
+      const Address = z.strictObject({ address: z.string().trim().min(1).max(4000) });
+      const Token = z.strictObject({ token: z.string().trim().min(1).max(500).nullable() });
+      app.get('/models', { schema: { tags, summary: 'Models, unfinished downloads and free disk space' } }, () =>
+        models.overview(),
+      );
+      app.post('/models/scan', { schema: { tags, summary: 'Look for files added by hand' } }, async () => {
+        await models.scan();
+        return models.overview();
+      });
+      app.post<{ Body: z.infer<typeof Address> }>(
+        '/models/inspect',
+        { schema: { tags, summary: 'List the models behind an address', body: Address } },
+        (req) => models.inspect(req.body.address),
+      );
+      app.delete<{ Params: Id }>(
+        '/models/:id',
+        { schema: { tags, summary: 'Delete the files of a model no pod uses', params: Id } },
+        async (req, reply) => {
+          await models.remove(req.params.id);
+          return reply.code(204).send();
+        },
+      );
+      app.post<{ Body: DownloadInput }>(
+        '/downloads',
+        { schema: { tags, summary: 'Download a model', body: DownloadInput } },
+        async (req, reply) => reply.code(202).send(await models.download(req.body)),
+      );
+      app.post<{ Params: Id }>(
+        '/downloads/:id/retry',
+        { schema: { tags, summary: 'Continue a failed download', params: Id } },
+        (req) => models.retry(req.params.id),
+      );
+      app.delete<{ Params: Id }>(
+        '/downloads/:id',
+        { schema: { tags, summary: 'Cancel a download and remove what is there', params: Id } },
+        async (req, reply) => {
+          await models.cancel(req.params.id);
+          return reply.code(204).send();
+        },
+      );
+      app.put<{ Body: z.infer<typeof Token> }>(
+        '/models/token',
+        { schema: { tags, summary: 'Hugging Face token for protected models; null removes it', body: Token } },
+        async (req, reply) => {
+          await models.setToken(req.body.token);
+          return reply.code(204).send();
+        },
       );
     }
 

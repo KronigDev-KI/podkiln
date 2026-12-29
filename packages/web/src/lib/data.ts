@@ -10,6 +10,7 @@ import type {
   Host,
   LivePod,
   MetricPoint,
+  ModelOverview,
   Pod,
   Range,
   Sample,
@@ -21,6 +22,8 @@ export const usePods = () => useQuery({ queryKey: ['pods'], queryFn: () => api.g
 export const useApps = () => useQuery({ queryKey: ['apps'], queryFn: () => api.get<App[]>('/admin/apps') });
 export const useTemplates = () =>
   useQuery({ queryKey: ['templates'], queryFn: () => api.get<Template[]>('/admin/templates') });
+export const useModels = () =>
+  useQuery({ queryKey: ['models'], queryFn: () => api.get<ModelOverview>('/admin/models') });
 export const useSettings = () =>
   useQuery({ queryKey: ['settings'], queryFn: () => api.get<Settings>('/admin/settings') });
 export const useKeys = () => useQuery({ queryKey: ['keys'], queryFn: () => api.get<ApiKey[]>('/admin/keys') });
@@ -127,6 +130,15 @@ export function useLiveEvents(onPull: (podId: string, percent: number | null) =>
           client.setQueryData<Host>(['host'], (old) => old && { ...old, sample });
         } else if (event.type === 'pull') {
           onPull(event.podId, event.percent);
+        } else if (event.type === 'models') {
+          void refresh(client, ['models', 'pods']);
+        } else if (event.type === 'download') {
+          const { downloadId, type: _, ...now } = event;
+          client.setQueryData<ModelOverview>(
+            ['models'],
+            (old) =>
+              old && { ...old, downloads: old.downloads.map((d) => (d.id === downloadId ? { ...d, ...now } : d)) },
+          );
         } else {
           if (event.type === 'pod' && event.state !== 'queued') onPull(event.podId, null);
           void refresh(client);

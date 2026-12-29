@@ -8,9 +8,11 @@ import { EventBus } from './events.ts';
 import { History } from './host/history.ts';
 import type { HostProbe, HostSample } from './host/types.ts';
 import { reporter } from './log.ts';
+import type { ModelStore } from './models/types.ts';
 import type { ResolvedPod, Runtime } from './runtime/types.ts';
 import { AppService } from './services/apps.ts';
 import { AuditLog } from './services/audit.ts';
+import { ModelService } from './services/models.ts';
 import { PodService } from './services/pods.ts';
 import { SettingsService } from './services/settings.ts';
 import { TemplateService } from './services/templates.ts';
@@ -20,6 +22,7 @@ export type KilnOptions = {
   db: Db;
   runtime: Runtime;
   probe: HostProbe;
+  store: ModelStore;
   secretKey: Buffer;
   mountRoots: string[];
   podPorts: { from: number; to: number };
@@ -39,6 +42,7 @@ export async function createKiln(o: KilnOptions) {
   const templates = new TemplateService(o.db, o.secretKey, o.mountRoots);
   const pods = new PodService(o.db, o.secretKey, o.mountRoots, o.podPorts, templates);
   const apps = new AppService(o.db, o.secretKey);
+  const models = new ModelService({ db: o.db, store: o.store, key: o.secretKey, events });
   const coordinator = new Coordinator({
     db: o.db,
     runtime: o.runtime,
@@ -98,6 +102,7 @@ export async function createKiln(o: KilnOptions) {
     templates,
     pods,
     apps,
+    models,
     coordinator,
     adapterFor,
     history,
@@ -106,12 +111,14 @@ export async function createKiln(o: KilnOptions) {
     /** Starts the regular work. Tests drive it by hand instead. */
     start() {
       coordinator.start();
+      void models.start().catch((e) => console.error('looking for models failed:', e.message));
       every(2000, 'reading the machine', sample);
       void tidy().catch((e) => console.error('tidying up failed:', e.message));
       every(3_600_000, 'tidying up', tidy);
     },
     async close() {
       timers.forEach(clearInterval);
+      await models.close();
       await coordinator.close();
     },
   };

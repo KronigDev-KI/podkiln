@@ -22,7 +22,7 @@ import type { TemplateService } from './templates.ts';
 type Row = typeof pods.$inferSelect;
 /** The template as it was when the pod was made, plus the pod's own values. */
 type Stored = { template: TemplateSpec; env: EnvVar[] };
-type Model = { id: string; role: ModelRole; name: string; path: string; sizeBytes: number };
+type Model = { id: string; role: ModelRole; name: string; path: string; sizeBytes: number; missing?: boolean };
 
 /** Loaded models need a little more room than their files. */
 const MODEL_OVERHEAD = 1.08;
@@ -162,6 +162,8 @@ export class PodService {
     const row = await this.row(id);
     const { template, env } = row.spec as Stored;
     const list = await this.#models(id);
+    const lost = list.find((m) => m.missing);
+    if (lost) throw new PodkilnError('model_not_found', `The file of "${lost.name}" is gone`, { id: lost.id });
     const modelsAt = template.volumes.find((v) => v.host === 'models')?.container ?? '/models';
     const vars: Vars = { 'pod.name': row.name };
     for (const m of list) {
@@ -218,6 +220,7 @@ export class PodService {
         name: models.name,
         path: models.path,
         sizeBytes: models.sizeBytes,
+        missing: models.missing,
       })
       .from(podModels)
       .innerJoin(models, eq(models.id, podModels.modelId))

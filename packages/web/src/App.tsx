@@ -7,6 +7,7 @@ import { Activity } from './pages/Activity.tsx';
 import { AppPage } from './pages/AppForm.tsx';
 import { Apps } from './pages/Apps.tsx';
 import { Gate, Login, Setup } from './pages/Auth.tsx';
+import { Models } from './pages/Models.tsx';
 import { Overview } from './pages/Overview.tsx';
 import { PodPage } from './pages/PodForm.tsx';
 import { Pods } from './pages/Pods.tsx';
@@ -74,6 +75,7 @@ export function App() {
             <TemplatePage />
           </Route>
           <Route path="/templates/:id">{({ id }) => <TemplatePage id={id} />}</Route>
+          <Route path="/models" component={Models} />
           <Route path="/settings" component={Settings} />
           <Route component={NotFound} />
         </Switch>

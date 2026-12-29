@@ -1,5 +1,6 @@
 import type {
   AdapterName,
+  DownloadState,
   EnvVar,
   ErrorCode,
   ModelRole,
@@ -88,6 +89,35 @@ export type AuditEntry = {
   podName: string | null;
   appName: string | null;
   detail: { madeRoomFor?: string; idle?: boolean; code?: ErrorCode };
+};
+export type Model = {
+  id: string;
+  name: string;
+  /** Below the models folder. */
+  path: string;
+  sizeBytes: number;
+  source: string | null;
+  missing: boolean;
+  pods: { id: string; name: string }[];
+};
+export type Download = {
+  id: string;
+  name: string;
+  folder: string;
+  state: DownloadState;
+  error: string | null;
+  receivedBytes: number;
+  totalBytes: number | null;
+  parts: number;
+  source: string;
+  /** Known only while events arrive. */
+  bytesPerSec?: number;
+};
+export type ModelOverview = {
+  models: Model[];
+  downloads: Download[];
+  space: { freeBytes: number; totalBytes: number } | null;
+  hasToken: boolean;
 };
 export type ApiKey = {
   id: string;

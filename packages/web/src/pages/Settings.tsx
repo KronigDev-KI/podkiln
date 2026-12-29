@@ -5,7 +5,7 @@ import { ArrowUpRight, LogOut, Plus, Trash2 } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 import { useI18n } from '../i18n/index.tsx';
 import { api } from '../lib/api.ts';
-import { refresh, useApps, useKeys, useSettings } from '../lib/data.ts';
+import { refresh, useApps, useKeys, useModels, useSettings } from '../lib/data.ts';
 import type { ApiKey } from '../lib/types.ts';
 import { type Errors, validate } from '../lib/validate.ts';
 import { Section, showFirstError } from '../ui/Form.tsx';
@@ -19,6 +19,7 @@ export function Settings() {
   return (
     <Page title={t.nav.settings}>
       <Loaded query={settings}>{settings.data && <General value={settings.data} />}</Loaded>
+      <Token />
       <Keys />
       <Account />
     </Page>
@@ -120,6 +121,63 @@ function General({ value }: { value: Schema }) {
         </Button>
       </footer>
     </form>
+  );
+}
+
+function Token() {
+  const { t } = useI18n();
+  const s = t.settings;
+  const client = useQueryClient();
+  const toast = useToast();
+  const { data } = useModels();
+  const [token, setToken] = useState('');
+  const [busy, setBusy] = useState(false);
+  const store = async (value: string | null) => {
+    setBusy(true);
+    try {
+      await api.put('/admin/models/token', { token: value });
+      setToken('');
+      toast.info(t.common.saved);
+    } catch (e) {
+      toast.error(e);
+    }
+    await refresh(client, ['models']);
+    setBusy(false);
+  };
+  return (
+    <Section title={s.hub} lead={s.hubLead}>
+      <form
+        className="fields"
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (token.trim()) void store(token.trim());
+        }}
+      >
+        <Field label={`${s.token} (${t.common.optional})`} hint={data?.hasToken ? s.tokenSet : s.tokenHint}>
+          {(p) => (
+            <input
+              {...p}
+              type="password"
+              autoComplete="off"
+              value={token}
+              maxLength={500}
+              onChange={(e) => setToken(e.target.value)}
+            />
+          )}
+        </Field>
+        <div className="row">
+          <Button type="submit" busy={busy} disabled={!token.trim()}>
+            {t.common.save}
+          </Button>
+          {data?.hasToken && (
+            <Button kind="ghost" disabled={busy} onClick={() => void store(null)}>
+              {t.common.remove}
+            </Button>
+          )}
+        </div>
+      </form>
+    </Section>
   );
 }
 

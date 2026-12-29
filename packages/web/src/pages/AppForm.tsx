@@ -1,6 +1,6 @@
 import { AppSpec } from '@podkiln/shared';
 import { useQueryClient } from '@tanstack/react-query';
-import { RotateCw, Trash2 } from 'lucide-react';
+import { Plus, RotateCw, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { useLocation } from 'wouter';
 import { useI18n } from '../i18n/index.tsx';
@@ -145,6 +145,13 @@ function AppForm({ app, pods }: { app: App | undefined; pods: PodView[] }) {
             </label>
           ))}
         </div>
+        {app && (
+          <div className="row">
+            <ButtonLink href={`/pods/new?app=${app.id}`} icon={Plus} small>
+              {t.pods.new}
+            </ButtonLink>
+          </div>
+        )}
         {chosen.length > 0 && (
           <Field label={t.apps.default}>
             {(p) => (
