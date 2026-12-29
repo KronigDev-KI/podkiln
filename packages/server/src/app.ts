@@ -66,7 +66,7 @@ export async function buildApp({ kiln, auth, keys, ports, logger = false }: AppD
     },
   });
 
-  app.get('/healthz', { schema: { hide: true } }, async (_req, reply) => {
+  app.get('/healthz', { logLevel: 'warn', schema: { hide: true } }, async (_req, reply) => {
     try {
       await kiln.db.execute(sql`select 1`);
       return { status: 'ok', db: 'ok' };

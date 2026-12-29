@@ -1,3 +1,4 @@
+import { request } from 'undici';
 import type { ResolvedPod } from '../runtime/types.ts';
 
 export interface Adapter {
@@ -12,17 +13,23 @@ export interface Adapter {
 
 const TIMEOUT_MS = 4000;
 
+// Not fetch(): it refuses ports like 6000 or 6667, which a pod may well use.
+const get = (url: string) => request(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+
 export async function getJson(url: string): Promise<unknown> {
-  const res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
-  if (!res.ok) throw new Error(`${url} answered ${res.status}`);
-  return res.json();
+  const { statusCode, body } = await get(url);
+  if (statusCode >= 300) {
+    await body.dump();
+    throw new Error(`${url} answered ${statusCode}`);
+  }
+  return body.json();
 }
 
 export async function statusOf(url: string): Promise<number | null> {
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS), redirect: 'manual' });
-    await res.body?.cancel();
-    return res.status;
+    const { statusCode, body } = await get(url);
+    await body.dump();
+    return statusCode;
   } catch {
     return null;
   }

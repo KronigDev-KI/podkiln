@@ -89,3 +89,27 @@ describe('generic', () => {
     expect(await adapters.generic.ready(base, pod({ healthPath: '/missing' }))).toBe(false);
   });
 });
+
+test('pods on ports that browsers refuse are reachable too', async () => {
+  const server = createServer((req, res) => res.end(req.url === '/queue' ? '{"queue_running":[1]}' : 'ok'));
+  // fetch() refuses these ports; take the first free one.
+  let port = 0;
+  for (const p of [6666, 6667, 6668, 6669, 10_080]) {
+    const free = await new Promise<boolean>((r) => {
+      server.once('error', () => r(false));
+      server.listen(p, '127.0.0.1', () => r(true));
+    });
+    if (free) {
+      port = p;
+      break;
+    }
+  }
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    expect(await adapters.generic.ready(base, {} as never)).toBe(true);
+    expect(await adapters.comfyui.busy(base)).toBe(true);
+  } finally {
+    server.close();
+    server.closeAllConnections();
+  }
+});

@@ -1,3 +1,4 @@
+import { request } from 'undici';
 import type { StartRequest } from './coordinator/coordinator.ts';
 import type { AppService } from './services/apps.ts';
 import type { PodService } from './services/pods.ts';
@@ -19,10 +20,11 @@ export async function sendAskWebhook(
     wouldStop: await Promise.all(r.proposal.map(name)),
     expiresAt: r.expiresAt,
   };
-  await fetch(webhookUrl, {
+  const res = await request(webhookUrl, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(5000),
   });
+  await res.body.dump();
 }

@@ -1,33 +1,18 @@
-import Docker from 'dockerode';
 import { buildApp } from './app.ts';
 import { AuthService } from './auth/auth.ts';
 import { KeyService } from './auth/keys.ts';
 import { loadConfig } from './config.ts';
 import { createDb, migrate } from './db/client.ts';
-import { createAmdProbe } from './host/amd.ts';
-import { createNvidiaProbe } from './host/nvidia.ts';
-import { createSimulatedProbe } from './host/simulated.ts';
 import { createKiln } from './kiln.ts';
+import { openMachine } from './machine.ts';
 import { PortManager } from './proxy/ports.ts';
-import { DockerRuntime } from './runtime/docker.ts';
-import { SimulatedRuntime } from './runtime/simulated.ts';
+import { builtins } from './templates/builtin.ts';
 
 const config = loadConfig(process.env);
 const db = createDb(config.databaseUrl);
 await migrate(db);
 
-async function machine() {
-  if (config.demo) {
-    const runtime = new SimulatedRuntime({ totalMB: 128_000 });
-    return { runtime, probe: createSimulatedProbe(runtime) };
-  }
-  const runtime = new DockerRuntime({ docker: new Docker(), network: config.podNetwork, gpuGroups: config.gpuGroups });
-  await runtime.init();
-  const options = { diskPaths: config.mountRoots };
-  return { runtime, probe: config.gpu === 'nvidia' ? createNvidiaProbe(options) : createAmdProbe(options) };
-}
-
-const { runtime, probe } = await machine();
+const { runtime, probe } = await openMachine(config);
 const kiln = await createKiln({
   db,
   runtime,
@@ -36,6 +21,7 @@ const kiln = await createKiln({
   mountRoots: config.mountRoots,
   podPorts: config.podPorts,
 });
+for (const b of builtins) await kiln.templates.putBuiltin(b.key, b.name, b.spec, b.tested);
 const auth = new AuthService(db);
 const keys = new KeyService(db);
 const ports = new PortManager(kiln, auth, keys);

@@ -1,3 +1,4 @@
+import { type AddressInfo, createServer } from 'node:net';
 import { Writable } from 'node:stream';
 import type { FastifyInstance, InjectOptions } from 'fastify';
 import { buildApp } from '../../src/app.ts';
@@ -49,7 +50,7 @@ export async function testServer(options: Parameters<typeof testKiln>[0] = {}): 
     ports,
     log: () => text,
     async listen() {
-      return app.listen({ host: '127.0.0.1', port: 0 });
+      return app.listen({ host: '127.0.0.1', port: await fetchablePort() });
     },
     async login() {
       if (cookie) return cookie;
@@ -88,4 +89,15 @@ export async function readUntil(res: Response, text: string): Promise<string> {
     seen += next.value;
   }
   return seen;
+}
+
+/** A free port that fetch() accepts; it refuses some low ones like 6667. */
+export async function fetchablePort(): Promise<number> {
+  for (;;) {
+    const probe = createServer();
+    await new Promise<void>((r) => probe.listen(0, '127.0.0.1', r));
+    const { port } = probe.address() as AddressInfo;
+    await new Promise((r) => probe.close(r));
+    if (port > 10_080) return port;
+  }
 }

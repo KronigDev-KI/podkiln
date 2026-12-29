@@ -16,3 +16,4 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test:db
       - run: pnpm test
+      - run: pnpm test:e2e
