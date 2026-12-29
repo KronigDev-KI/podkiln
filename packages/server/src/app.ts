@@ -12,6 +12,7 @@ import { redactUrl, registerEndpoint } from './proxy/endpoint.ts';
 import type { PortManager } from './proxy/ports.ts';
 import { adminRoutes } from './routes/admin.ts';
 import { authRoutes } from './routes/auth.ts';
+import { controlRoutes } from './routes/control.ts';
 
 export type AppDeps = {
   kiln: Kiln;
@@ -77,6 +78,7 @@ export async function buildApp({ kiln, auth, keys, ports, logger = false }: AppD
 
   await app.register(authRoutes(auth, guard), { prefix: '/api/auth' });
   await app.register(adminRoutes(kiln, keys, guard, ports), { prefix: '/api/admin' });
+  await app.register(controlRoutes(kiln, guard), { prefix: '/api/v1' });
   registerEndpoint(app, kiln);
   return app;
 }

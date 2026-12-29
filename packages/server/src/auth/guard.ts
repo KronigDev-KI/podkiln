@@ -5,6 +5,9 @@ import type { FoundKey, KeyService } from './keys.ts';
 
 export const SESSION_COOKIE = 'podkiln_session';
 
+/** Our tokens are plain base64url, so no decoding is needed. */
+export const sessionToken = (cookie = '') => cookie.match(/(?:^|;\s*)podkiln_session=([\w-]+)/)?.[1];
+
 export type Guard = ReturnType<typeof createGuard>;
 
 export function createGuard(auth: AuthService, keys: KeyService) {

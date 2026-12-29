@@ -1,9 +1,8 @@
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { Duplex } from 'node:stream';
-import cookies from '@fastify/cookie';
 import { PodkilnError } from '@podkiln/shared';
 import type { AuthService } from '../auth/auth.ts';
-import { SESSION_COOKIE } from '../auth/guard.ts';
+import { sessionToken } from '../auth/guard.ts';
 import type { KeyService } from '../auth/keys.ts';
 import type { LivePod } from '../coordinator/coordinator.ts';
 import type { Kiln } from '../kiln.ts';
@@ -112,7 +111,7 @@ export class PortManager {
       if (!app?.podIds.includes(podId)) throw new PodkilnError('pod_not_allowed', 'This key may not use that pod');
       return;
     }
-    const token = cookies.parse(req.headers.cookie ?? '')[SESSION_COOKIE];
+    const token = sessionToken(req.headers.cookie);
     if (!token || !(await this.#auth.check(token))) throw new PodkilnError('unauthorized', 'Sign in to Podkiln first');
     // The cookie travels on its own, so another website must not be able to use it.
     const { origin, host } = req.headers;
