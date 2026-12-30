@@ -6,6 +6,7 @@ import { pipeline } from 'node:stream/promises';
 import { PodkilnError } from '@podkiln/shared';
 import { Agent, request } from 'undici';
 import { SESSION_COOKIE } from '../auth/guard.ts';
+import { recheck } from '../auth/recheck.ts';
 
 const MAX_BODY = 256 * 1024 * 1024;
 /** Generating can take many minutes before the first byte, so nothing times out here. */
@@ -39,10 +40,12 @@ function cleanHeaders(headers: IncomingHttpHeaders): IncomingHttpHeaders {
 const without = (headers: IncomingHttpHeaders, names: string[]) =>
   Object.fromEntries(Object.entries(headers).filter(([k, v]) => v !== undefined && !names.includes(k)));
 
+const isOurCookie = (setCookie: string) => setCookie.trimStart().startsWith(`${SESSION_COOKIE}=`);
+
 /** A pod shares our host name, so it could otherwise overwrite the session cookie. */
 function cleanAnswer(headers: IncomingHttpHeaders): Record<string, string | string[] | undefined> {
   const out = without(headers, HOP_BY_HOP);
-  const cookies = [out['set-cookie'] ?? []].flat().filter((c) => !c.trimStart().startsWith(`${SESSION_COOKIE}=`));
+  const cookies = [out['set-cookie'] ?? []].flat().filter((c) => !isOurCookie(c));
   if (cookies.length) out['set-cookie'] = cookies;
   else delete out['set-cookie'];
   return out;
@@ -96,6 +99,17 @@ export async function forward(
   res.flushHeaders();
   // Once the answer has begun, a failure can only be shown by breaking off.
   await pipeline(answer.body, res).catch(() => res.destroy());
+}
+
+/** Runs `work` with a signal that also aborts when the client may no longer do this. */
+export async function whileAllowed(
+  allowed: () => Promise<unknown>,
+  gone: AbortSignal,
+  work: (gone: AbortSignal) => Promise<void>,
+): Promise<void> {
+  const revoked = new AbortController();
+  const stopAsking = recheck(allowed, () => revoked.abort());
+  await work(AbortSignal.any([gone, revoked.signal])).finally(stopAsking);
 }
 
 /** For `shouldUpgradeCallback`: other upgrades, like h2c, are answered as plain requests. */
@@ -157,8 +171,10 @@ export function tunnel(req: IncomingMessage, client: Duplex, watched: Watched, t
     out.on('upgrade', (answer, upstream, upstreamHead) => {
       gone.removeEventListener('abort', leave);
       const lines = [`HTTP/1.1 101 ${answer.statusMessage}`];
-      for (let i = 0; i < answer.rawHeaders.length; i += 2)
-        lines.push(`${answer.rawHeaders[i]}: ${answer.rawHeaders[i + 1]}`);
+      for (let i = 0; i < answer.rawHeaders.length; i += 2) {
+        const [name = '', value = ''] = answer.rawHeaders.slice(i, i + 2);
+        if (!/^set-cookie$/i.test(name) || !isOurCookie(value)) lines.push(`${name}: ${value}`);
+      }
       client.write(`${lines.join('\r\n')}\r\n\r\n`);
       if (upstreamHead.length) client.write(upstreamHead);
       const early = watched.early();

@@ -32,6 +32,8 @@ export type AppDeps = {
   auth: AuthService;
   keys: KeyService;
   ports: PortManager;
+  /** Host name of the HTTPS proxy in front of Podkiln. It may tell who the client is. */
+  proxy?: string;
   /** Built web interface. Without it only the API is served. */
   webDir?: string;
   logger?: { level: string; stream?: { write(line: string): void } } | false;
@@ -44,6 +46,7 @@ export async function buildApp({
   auth,
   keys,
   ports,
+  proxy,
   webDir,
   logger = false,
   checkAnswers = false,
@@ -123,7 +126,7 @@ export async function buildApp({
   });
   app.get('/api/openapi.json', { schema: { hide: true } }, async () => app.swagger());
 
-  await app.register(authRoutes(auth, guard), { prefix: '/api/auth' });
+  await app.register(authRoutes(auth, guard, proxy), { prefix: '/api/auth' });
   await app.register(adminRoutes(kiln, keys, guard, ports), { prefix: '/api/admin' });
   await app.register(controlRoutes(kiln, guard), { prefix: '/api/v1' });
   registerEndpoint(app, kiln);

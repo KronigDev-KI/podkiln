@@ -4,6 +4,9 @@ services:
   podkiln:
     # Only reachable through Caddy.
     ports: !reset []
+    environment:
+      # Tells who is signing in, so that one client cannot use up the attempts of all others.
+      PODKILN_PROXY: caddy
 
   caddy:
     image: caddy:2.11.9-alpine

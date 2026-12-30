@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import Docker from 'dockerode';
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'vitest';
 import { DockerRuntime } from '../src/runtime/docker.ts';
-import { checkMount } from '../src/runtime/mounts.ts';
+import { checkMount, checkVolumes } from '../src/runtime/mounts.ts';
 import type { ResolvedPod } from '../src/runtime/types.ts';
 
 const docker = new Docker();
@@ -145,6 +145,13 @@ describe('DockerRuntime', () => {
     });
   });
 
+  test('gives no right to raw packets and limits processes', () => {
+    const config = runtime.hostConfig(makePod());
+    expect(config.CapDrop).toEqual(['NET_RAW']);
+    expect(config.Privileged).toBe(false);
+    expect(config.PidsLimit).toBeGreaterThan(0);
+  });
+
   test('hands over only the devices of the GPU profile', () => {
     const paths = (gpu: ResolvedPod['gpu']) =>
       runtime.hostConfig(makePod({ gpu })).Devices?.map((d: { PathOnHost: string }) => d.PathOnHost) ?? [];
@@ -175,6 +182,27 @@ describe('checkMount', () => {
 
   test.each([['..'], ['models/../../outside'], ['escape'], ['escape/deeper']])('refuses %s', async (path) => {
     await expect(check(path)).rejects.toMatchObject({ code: 'path_not_allowed' });
+  });
+
+  test('refuses a link into nowhere', async () => {
+    await symlink(join(dir, 'gone'), join(dir, 'root/dangling'), 'junction');
+    await expect(check('dangling')).rejects.toMatchObject({ code: 'path_not_allowed' });
+    await expect(check('dangling/deeper')).rejects.toMatchObject({ code: 'path_not_allowed' });
+  });
+
+  test('refuses a folder inside another one the pod may change', async () => {
+    const volumes = (readOnly: boolean) => [
+      { host: 'data', container: '/data', readOnly },
+      { host: 'data/x', container: '/x', readOnly: false },
+    ];
+    const roots = [join(dir, 'root')];
+    await expect(checkVolumes(volumes(false), roots)).rejects.toMatchObject({ code: 'path_not_allowed' });
+    expect((await checkVolumes(volumes(true), roots)).map((v) => v.host)).toEqual([
+      join(dir, 'root', 'data'),
+      join(dir, 'root', 'data', 'x'),
+    ]);
+    const twice = [volumes(false)[0], { ...volumes(false)[0], container: '/again' }] as ReturnType<typeof volumes>;
+    expect(await checkVolumes(twice, roots)).toHaveLength(2);
   });
 
   test('refuses absolute paths elsewhere, also with the same prefix', async () => {

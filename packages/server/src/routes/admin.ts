@@ -320,7 +320,7 @@ export function adminRoutes(kiln: Kiln, keys: KeyService, guard: Guard, ports: P
         },
         async (req, reply) => {
           await pods.row(req.params.id);
-          const stream = openStream(reply);
+          const stream = openStream(reply, () => guard.admin(req));
           try {
             for await (const line of kiln.runtime.logs(req.params.id, {
               tail: 500,
@@ -692,8 +692,8 @@ export function adminRoutes(kiln: Kiln, keys: KeyService, guard: Guard, ports: P
       app.get(
         '/events',
         { schema: { tags, summary: 'Everything that happens (event stream)', stream: Event } },
-        async (_req, reply) => {
-          const stream = openStream(reply);
+        async (req, reply) => {
+          const stream = openStream(reply, () => guard.admin(req));
           onAbort(stream.closed, kiln.events.subscribe(stream.send));
         },
       );

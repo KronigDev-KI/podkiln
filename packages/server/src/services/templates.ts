@@ -2,7 +2,7 @@ import { exportTemplate, PodkilnError, type TemplateExport, TemplateInput, type 
 import { asc, eq } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { templates } from '../db/schema.ts';
-import { checkMount } from '../runtime/mounts.ts';
+import { checkVolumes } from '../runtime/mounts.ts';
 import { maskEnv, sealEnv } from './env.ts';
 
 type Row = typeof templates.$inferSelect;
@@ -68,7 +68,7 @@ export class TemplateService {
   }
 
   async #seal(spec: TemplateSpec, stored: TemplateSpec | null): Promise<TemplateSpec> {
-    for (const v of spec.volumes) await checkMount(v.host, this.#roots);
+    await checkVolumes(spec.volumes, this.#roots);
     return { ...spec, env: sealEnv(spec.env, stored?.env ?? [], this.#key) };
   }
 }

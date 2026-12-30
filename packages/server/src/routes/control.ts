@@ -211,13 +211,16 @@ export function controlRoutes(kiln: Kiln, guard: Guard): FastifyPluginAsync {
       { schema: { tags, summary: 'What happens to your pods and requests (event stream)', stream: Event } },
       async (req, reply) => {
         const key = caller(req);
-        const ids = await visible(key);
+        let ids = await visible(key);
         const concerns = (e: PodkilnEvent) => {
           if (key.scope === 'admin') return true;
           if (e.type === 'request') return e.appId === key.appId;
           return 'podId' in e && Boolean(ids?.has(e.podId));
         };
-        const stream = openStream(reply);
+        const stream = openStream(reply, async () => {
+          await guard.key(req);
+          ids = await visible(key);
+        });
         const stop = events.subscribe((e) => {
           if (concerns(e)) stream.send(e);
         });

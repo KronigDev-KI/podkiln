@@ -4,6 +4,8 @@ Es gibt drei Wege, Podkiln aus eigenen Programmen zu benutzen. Für die meisten 
 
 Diese Seite erklärt das Zusammenspiel. Jeden einzelnen Aufruf mit Feldern, Antworten und Fehlern findest du in der Oberfläche unter **API**, wo du ihn auch ausprobieren kannst. `/api/openapi.json` beschreibt dasselbe für Werkzeuge.
 
+Willst du die API einer anderen Person oder einer KI geben, nimm dort **Als Datei speichern**. Die Datei erklärt alles in einem Text, für den ganzen Server oder für eine App. Für eine App kannst du Zugangsdaten mitgeben: ihre Adresse und einen neuen Schlüssel nur für sie.
+
 ## 1. Die Adresse einer App
 
 Für Programme, die nur eine Basisadresse kennen. Leg eine [App](apps.md) an, wähle ihre Pods und kopiere ihre Adresse:

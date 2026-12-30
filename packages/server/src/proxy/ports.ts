@@ -2,11 +2,12 @@ import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { PodkilnError } from '@podkiln/shared';
 import type { AuthService } from '../auth/auth.ts';
-import { sessionToken } from '../auth/guard.ts';
+import { sessionTokens } from '../auth/guard.ts';
 import type { KeyService } from '../auth/keys.ts';
+import { recheck } from '../auth/recheck.ts';
 import type { LivePod } from '../coordinator/coordinator.ts';
 import type { Kiln } from '../kiln.ts';
-import { clientGone, forward, isWebSocket, refuse, sendError, tunnel, watchClient } from './forward.ts';
+import { clientGone, forward, isWebSocket, refuse, sendError, tunnel, watchClient, whileAllowed } from './forward.ts';
 
 /**
  * Web pages like ComfyUI expect to live at "/", so each pod with one gets its
@@ -53,7 +54,11 @@ export class PortManager {
       this.#enter(podId, req)
         .then(async (live) => {
           const end = this.#track(live, req);
-          await forward(req, res, live.address + (req.url ?? '/'), gone).finally(end);
+          await whileAllowed(
+            () => this.#authorize(podId, req),
+            gone,
+            (gone) => forward(req, res, live.address + (req.url ?? '/'), gone),
+          ).finally(end);
         })
         .catch((e) => sendError(res, e));
     });
@@ -64,7 +69,14 @@ export class PortManager {
       this.#enter(podId, req)
         .then(async (live) => {
           const end = this.#track(live, req);
-          await tunnel(req, socket, watched, live.address + (req.url ?? '/')).finally(end);
+          const stopAsking = recheck(
+            () => this.#authorize(podId, req),
+            () => socket.destroy(),
+          );
+          await tunnel(req, socket, watched, live.address + (req.url ?? '/')).finally(() => {
+            stopAsking();
+            end();
+          });
         })
         .catch((e) => refuse(socket, e));
     });
@@ -112,8 +124,8 @@ export class PortManager {
       if (!app?.podIds.includes(podId)) throw new PodkilnError('pod_not_allowed', 'This key may not use that pod');
       return;
     }
-    const token = sessionToken(req.headers.cookie);
-    if (!token || !(await this.#auth.check(token))) throw new PodkilnError('unauthorized', 'Sign in to Podkiln first');
+    if (!(await this.#auth.check(sessionTokens(req.headers.cookie))))
+      throw new PodkilnError('unauthorized', 'Sign in to Podkiln first');
     // The cookie travels on its own, so another website must not be able to use it.
     const { origin, host } = req.headers;
     if (origin !== undefined && (!URL.canParse(origin) || new URL(origin).host !== host)) {

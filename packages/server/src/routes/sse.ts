@@ -1,7 +1,11 @@
 import type { FastifyReply } from 'fastify';
+import { recheck } from '../auth/recheck.ts';
 
-/** Turns the reply into an event stream. `closed` aborts when the client leaves. */
-export function openStream(reply: FastifyReply): { send(data: unknown): void; end(): void; closed: AbortSignal } {
+/** Turns the reply into an event stream. `closed` aborts when the client leaves or is no longer `allowed`. */
+export function openStream(
+  reply: FastifyReply,
+  allowed: () => Promise<unknown>,
+): { send(data: unknown): void; end(): void; closed: AbortSignal } {
   const abort = new AbortController();
   reply.hijack();
   const { raw } = reply;
@@ -13,7 +17,9 @@ export function openStream(reply: FastifyReply): { send(data: unknown): void; en
     else raw.write(text);
   };
   const beat = setInterval(() => write(':\n\n'), 25_000);
+  const stopAsking = recheck(allowed, () => raw.destroy());
   const closed = () => {
+    stopAsking();
     clearInterval(beat);
     abort.abort();
   };

@@ -33,6 +33,7 @@ const app = await buildApp({
   auth,
   keys,
   ports,
+  proxy: config.proxy,
   logger: { level: 'info' },
   ...(existsSync(webDir) && { webDir }),
 });

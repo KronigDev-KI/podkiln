@@ -1,13 +1,26 @@
+import { lookup } from 'node:dns/promises';
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { AuthService } from '../auth/auth.ts';
-import { type Guard, SESSION_COOKIE } from '../auth/guard.ts';
+import { type Guard, SESSION_COOKIE, sessionTokens } from '../auth/guard.ts';
 import { AuthStatus, SignedIn } from './answers.ts';
 
 const Password = z.string().min(10).max(500).describe('New password');
 const tags = ['auth'];
 
-export function authRoutes(auth: AuthService, guard: Guard): FastifyPluginAsync {
+export function authRoutes(auth: AuthService, guard: Guard, proxy?: string): FastifyPluginAsync {
+  /**
+   * Who is signing in. Behind our own HTTPS proxy everybody would look the
+   * same, and one of them could lock all others out. Nobody else may name a
+   * client, because pods reach this port too.
+   */
+  async function client(req: FastifyRequest): Promise<string> {
+    const named = [req.headers['x-forwarded-for'] ?? []].flat().join(',').split(',').at(-1)?.trim();
+    if (!proxy || !named) return req.ip;
+    const known = await lookup(proxy, { all: true }).catch(() => []);
+    return known.some((a) => a.address === req.ip) ? named : req.ip;
+  }
+
   const setCookie = (req: FastifyRequest, reply: FastifyReply, token: string) =>
     reply.setCookie(SESSION_COOKIE, token, {
       path: '/',
@@ -44,7 +57,7 @@ export function authRoutes(auth: AuthService, guard: Guard): FastifyPluginAsync 
         },
       },
       async (req, reply) => {
-        setCookie(req, reply, await auth.setup(req.body.code, req.body.password, req.ip));
+        setCookie(req, reply, await auth.setup(req.body.code, req.body.password, await client(req)));
         return { signedIn: true };
       },
     );
@@ -62,14 +75,13 @@ export function authRoutes(auth: AuthService, guard: Guard): FastifyPluginAsync 
         },
       },
       async (req, reply) => {
-        setCookie(req, reply, await auth.login(req.body.password, req.ip));
+        setCookie(req, reply, await auth.login(req.body.password, await client(req)));
         return { signedIn: true };
       },
     );
 
     app.post('/logout', { schema: { tags, summary: 'Sign out', response: { 200: SignedIn } } }, async (req, reply) => {
-      const token = req.cookies[SESSION_COOKIE];
-      if (token) await auth.logout(token);
+      await auth.logout(sessionTokens(req.headers.cookie));
       reply.clearCookie(SESSION_COOKIE, { path: '/' });
       return { signedIn: false };
     });
@@ -88,7 +100,12 @@ export function authRoutes(auth: AuthService, guard: Guard): FastifyPluginAsync 
         onRequest: guard.admin,
       },
       async (req) => {
-        await auth.changePassword(req.body.current, req.body.next, req.cookies[SESSION_COOKIE] ?? '', req.ip);
+        await auth.changePassword(
+          req.body.current,
+          req.body.next,
+          sessionTokens(req.headers.cookie),
+          await client(req),
+        );
         return { signedIn: true };
       },
     );

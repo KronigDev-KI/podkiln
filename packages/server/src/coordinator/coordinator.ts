@@ -192,10 +192,10 @@ export class Coordinator {
           return view(same);
         }
       }
-      if (input.origin === 'manual') {
-        // A second click, or a page that was loaded again, continues with the same question.
+      if (input.origin !== 'wake') {
+        // A second click, or a program that asks again, continues with the same question.
         const same = [...this.#open.values()].find(
-          (r) => r.origin === 'manual' && r.podId === row.id && r.appId === (app?.id ?? null),
+          (r) => r.origin === input.origin && r.podId === row.id && r.appId === (app?.id ?? null),
         );
         if (same) {
           if (app) {

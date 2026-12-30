@@ -5,8 +5,13 @@ import type { FoundKey, KeyService } from './keys.ts';
 
 export const SESSION_COOKIE = 'podkiln_session';
 
-/** Our tokens are plain base64url, so no decoding is needed. */
-export const sessionToken = (cookie = '') => cookie.match(/(?:^|;\s*)podkiln_session=([\w-]+)/)?.[1];
+/**
+ * All session cookies of a request. The page of a pod can plant another one
+ * under the same name, and the browser may send that one first.
+ * Our tokens are plain base64url, so no decoding is needed.
+ */
+export const sessionTokens = (cookie = '') =>
+  [...cookie.matchAll(/(?:^|;\s*)podkiln_session=([\w-]+)/g)].map((m) => m[1] ?? '');
 
 export type Guard = ReturnType<typeof createGuard>;
 
@@ -20,10 +25,7 @@ export function createGuard(auth: AuthService, keys: KeyService) {
     return found;
   }
 
-  const signedIn = async (req: FastifyRequest) => {
-    const token = req.cookies[SESSION_COOKIE];
-    return token ? auth.check(token) : false;
-  };
+  const signedIn = (req: FastifyRequest) => auth.check(sessionTokens(req.headers.cookie));
 
   /**
    * Pods run their own web pages on other ports of the same host. Browsers

@@ -1,26 +1,25 @@
 import { ERROR_STATUS } from '@podkiln/shared';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowUpRight, Send } from 'lucide-react';
+import { ArrowUpRight, Download, Send } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { Link } from 'wouter';
 import { apiDe } from '../i18n/api.de.ts';
 import { useI18n } from '../i18n/index.tsx';
 import { api } from '../lib/api.ts';
+import { facts } from '../lib/api-file.ts';
 import {
   address,
-  allowed,
   code,
   type Entry,
   example,
-  fixed,
   groups,
   type Language,
-  limits,
   type OpenApi,
   rows,
   type Schema,
   variants,
 } from '../lib/openapi.ts';
+import { ApiFileDialog } from '../ui/ApiFileDialog.tsx';
 import { Code, Docs } from '../ui/Docs.tsx';
 import { Button, ButtonLink, Empty, Field, Loaded } from '../ui/kit.tsx';
 import { Page } from '../ui/Shell.tsx';
@@ -40,6 +39,7 @@ export function Reference({ id }: { id?: string | undefined }) {
   const r = t.reference;
   const words = useWords();
   const [query, setQuery] = useState('');
+  const [saving, setSaving] = useState(false);
   const doc = useQuery({ queryKey: ['openapi'], queryFn: () => api.get<OpenApi>('/openapi.json') });
   const list = doc.data ? groups(doc.data) : [];
   const entry = list.flatMap((g) => g.operations).find((o) => o.id === id);
@@ -84,10 +84,15 @@ export function Reference({ id }: { id?: string | undefined }) {
       title={r.title}
       className="p-docs"
       actions={
-        <a className="b" href="/api/openapi.json" target="_blank" rel="noreferrer" aria-label="OpenAPI">
-          <ArrowUpRight className="ic" aria-hidden />
-          <span>OpenAPI</span>
-        </a>
+        <>
+          <a className="b" href="/api/openapi.json" target="_blank" rel="noreferrer" aria-label="OpenAPI">
+            <ArrowUpRight className="ic" aria-hidden />
+            <span>OpenAPI</span>
+          </a>
+          <Button icon={Download} disabled={!doc.data} onClick={() => setSaving(true)} aria-label={r.file.button}>
+            {r.file.button}
+          </Button>
+        </>
       }
     >
       <Docs label={r.title} query={query} onQuery={setQuery} contents={contents}>
@@ -103,6 +108,7 @@ export function Reference({ id }: { id?: string | undefined }) {
           )}
         </Loaded>
       </Docs>
+      {saving && doc.data && <ApiFileDialog doc={doc.data} words={words} onClose={() => setSaving(false)} />}
     </Page>
   );
 }
@@ -199,23 +205,16 @@ function Props({ schema, answer = false }: { schema: Schema; answer?: boolean })
   if (list.length === 0) return <p>{words(schema.description)}</p>;
   return (
     <ul className="props">
-      {list.map(({ name, type, required, schema: s }) => {
-        const options = allowed(s);
-        const range = answer ? null : limits(s);
-        const facts = [
-          // The full list of error codes has its own place.
-          options.length > 0 && options.length < 20 && r.oneOf(options.join(', ')),
-          fixed(s) !== undefined && r.always(String(fixed(s))),
-          range && r.limit[range.what](range.min, range.max),
-          !answer && s.default !== undefined && r.standard(JSON.stringify(s.default)),
-        ].filter(Boolean);
+      {list.map((row) => {
+        const { name, type, required, schema: s } = row;
+        const notes = facts(row, r, answer);
         return (
           <li key={name}>
             <code>{name}</code>
             <span>{type}</span>
             {!answer && required && <em>{r.required}</em>}
             {s.description && <p>{words(s.description)}</p>}
-            {facts.length > 0 && <small>{facts.join(' · ')}</small>}
+            {notes.length > 0 && <small>{notes.join(' · ')}</small>}
           </li>
         );
       })}

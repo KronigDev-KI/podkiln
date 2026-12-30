@@ -2,10 +2,11 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { PodkilnError } from '@podkiln/shared';
 import type { FastifyInstance } from 'fastify';
+import { recheck } from '../auth/recheck.ts';
 import type { LivePod } from '../coordinator/coordinator.ts';
 import type { Kiln } from '../kiln.ts';
 import type { AppView } from '../services/apps.ts';
-import { clientGone, forward, refuse, sendError, tunnel, watchClient } from './forward.ts';
+import { clientGone, forward, refuse, sendError, tunnel, watchClient, whileAllowed } from './forward.ts';
 
 const PREFIX = /^\/e\/([^/?]+)(.*)$/;
 
@@ -32,6 +33,12 @@ export function registerEndpoint(app: FastifyInstance, kiln: Kiln): void {
     if (!found.activePodId) throw new PodkilnError('pod_asleep', 'No pod is selected for this app');
     return { app: found, podId: found.activePodId, rest: rest.startsWith('/') ? rest : `/${rest}` };
   }
+
+  /** For connections that are open already: the address and the pod may have been taken from the app. */
+  const stillOpen = async (url: string, podId: string) => {
+    const { app: a } = await open(url);
+    if (!a.podIds.includes(podId)) throw new PodkilnError('pod_not_allowed', 'This app may not use that pod any more');
+  };
 
   /** Starts the pod by the rules of the app and waits for it, up to the hold time. */
   async function wake(a: AppView, podId: string, gone: AbortSignal): Promise<LivePod> {
@@ -84,7 +91,12 @@ export function registerEndpoint(app: FastifyInstance, kiln: Kiln): void {
     live ??= await wake(a, podId, gone);
     const end = passive ? null : activity.begin(podId);
     try {
-      await forward(req, res, live.address + rest, gone, SANDBOX);
+      const target = live.address + rest;
+      await whileAllowed(
+        () => stillOpen(req.url ?? '', podId),
+        gone,
+        (gone) => forward(req, res, target, gone, SANDBOX),
+      );
     } finally {
       end?.();
     }
@@ -99,7 +111,14 @@ export function registerEndpoint(app: FastifyInstance, kiln: Kiln): void {
     if (!live && passive) throw new PodkilnError('pod_asleep', 'The pod is not running');
     live ??= await wake(a, podId, watched.gone);
     const end = passive ? null : activity.begin(podId);
-    await tunnel(req, socket, watched, live.address + rest).finally(() => end?.());
+    const stopAsking = recheck(
+      () => stillOpen(req.url ?? '', podId),
+      () => socket.destroy(),
+    );
+    await tunnel(req, socket, watched, live.address + rest).finally(() => {
+      stopAsking();
+      end?.();
+    });
   }
 
   app.register(async (scope) => {

@@ -468,6 +468,44 @@ export const en = {
     badJson: 'This is not valid JSON.',
     send: 'Send request',
     real: 'This changes your real server.',
+    file: {
+      button: 'Save as file',
+      dialog: 'Save the API as a file',
+      dialogLead: 'One text file (Markdown) that explains everything. Give it to another person or an AI.',
+      scope: 'For',
+      all: 'The whole server',
+      scopeAll: 'All calls, including those that manage templates, pods and models.',
+      scopeApp: 'Only this app: its pods, its address and the calls it may use.',
+      access: 'Include access',
+      accessHint:
+        'Adds the secret address of the app and creates a new API key for this app only. Whoever has the file can use the app. To end that, delete the key and replace the address.',
+      save: 'Save file',
+      keyName: (app: string) => `File for ${app}`,
+      title: 'Podkiln API',
+      lead: (origin: string, version: string, date: string) =>
+        `This file explains how to use the Podkiln server at ${origin} from your own programs. It is meant for people and AI assistants and needs no other source. Podkiln runs AI models in containers ("pods") on one machine, starts them on demand and shares the GPU memory between them. An "app" is a program that uses one or more of these pods. Written by the server itself, version ${version}, ${date}.`,
+      careful: 'This file contains access data. Whoever has it can use the app. Do not publish it.',
+      start: 'In short',
+      keyApp:
+        'Send the API key with every call to /api/v1, as "Authorization: Bearer <key>". The address of the app needs no key, because it contains a secret itself.',
+      rules:
+        'Loading a model can take minutes. Use a time limit of at least 300 seconds, and repeat a request after 503, once the seconds in "Retry-After" have passed. Never write keys or the address of an app into code that others can see.',
+      certificate:
+        'The server uses HTTPS. If your program does not trust the certificate, the server has issued it itself. Then ask the operator for the root certificate and add it to your program instead of switching the check off.',
+      app: (name: string) => `The app "${name}"`,
+      appText: (slug: string) => `In the control API this app is called "${slug}".`,
+      pods: 'Pods to choose from',
+      selected: 'selected now',
+      secret: 'The address of the app. Everything after it goes to the selected pod:',
+      askAddress:
+        'The address of the app is not in this file, because it contains a secret. Ask the operator for it, and for an API key. Below, "$APP" stands for this address.',
+      kobold:
+        'KoboldCpp answers at this address. Programs for OpenAI work with the base address "$APP/v1" and any key. KoboldCpp has its own calls as well, such as "$APP/api/v1/generate" for text, and "$APP/sdapi/v1/txt2img" for images if an image model is loaded. For example:',
+      comfy:
+        'ComfyUI answers at this address with its own API, such as "$APP/prompt" to queue a workflow and "$APP/history" for the results.',
+      hello: 'Hello!',
+      codes: 'Error codes',
+    },
     groups: {
       control: 'For your programs',
       templates: 'Templates',
@@ -498,7 +536,8 @@ export const en = {
     hub: 'Hugging Face',
     hubLead: 'Only needed for models that require an account.',
     token: 'Access token',
-    tokenHint: 'Podkiln stores it encrypted and never shows it again.',
+    tokenHint:
+      'Only needed for models that require an account. It does not make downloads faster. Podkiln stores it encrypted and never shows it again.',
     tokenSet: 'A token is stored. Enter a new one to replace it.',
     keys: 'API keys',
     keysLead: 'Programs use them to start and stop pods.',

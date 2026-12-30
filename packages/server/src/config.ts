@@ -21,6 +21,8 @@ const Env = z.object({
     .regex(/^(\d+(,\d+)*)?$/)
     .default(''),
   PODKILN_NETWORK: z.string().default('podkiln-pods'),
+  /** Host name of the HTTPS proxy, set by compose.https.yml. */
+  PODKILN_PROXY: z.string().default(''),
   /** 1: made-up machine with example pods. empty: the same without examples. */
   PODKILN_DEMO: z.enum(['', '0', '1', 'empty']).default(''),
 });
@@ -35,6 +37,7 @@ export type Config = {
   gpu: 'amd' | 'nvidia' | 'none';
   gpuGroups: string[];
   podNetwork: string;
+  proxy: string;
   demo: boolean;
   demoContent: boolean;
 };
@@ -55,6 +58,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     gpu: e.PODKILN_GPU,
     gpuGroups: e.PODKILN_GPU_GROUPS.split(',').filter(Boolean),
     podNetwork: e.PODKILN_NETWORK,
+    proxy: e.PODKILN_PROXY,
     demo: e.PODKILN_DEMO === '1' || e.PODKILN_DEMO === 'empty',
     demoContent: e.PODKILN_DEMO === '1',
   };

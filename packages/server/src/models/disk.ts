@@ -1,6 +1,18 @@
 import { createHash } from 'node:crypto';
 import { constants, createReadStream } from 'node:fs';
-import { lstat, mkdir, open, readdir, readFile, rename, rm, stat, statfs, writeFile } from 'node:fs/promises';
+import {
+  type FileHandle,
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  statfs,
+  writeFile,
+} from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
@@ -14,12 +26,30 @@ import {
 } from '@podkiln/shared';
 import { checkMount } from '../runtime/mounts.ts';
 import { checkAnswer, inspectDirect, inspectHub, parseHubAddress } from './hub.ts';
+import { fetchSource } from './source.ts';
 import { type FetchOptions, type FoundModel, type ModelStore, SPARE_BYTES } from './types.ts';
 
-type Options = { hub: string; retryMs: number; stallMs: number; tries: number; spareBytes: number };
+type Options = {
+  hub: string;
+  retryMs: number;
+  stallMs: number;
+  tries: number;
+  spareBytes: number;
+  /** Many servers limit each connection, not the visitor. Several at once use the whole line. */
+  connections: number;
+  pieceBytes: number;
+};
+
+/** What is still missing of a file, from the first byte up to but without the last. */
+type Gap = { at: number; end: number };
+/** What is known about an unfinished file. Kept next to it, because it has holes while several pieces load. */
+type State = { tag: string; gaps: Gap[] };
+type Look = Pick<FetchOptions, 'signal' | 'token' | 'onBytes'>;
 
 /** Free space is looked at again after this much, for files that do not say how large they are. */
 const LOOK_BYTES = 128 * 1024 ** 2;
+/** How often the state of an unfinished file is written down. */
+const SAVE_MS = 3000;
 /** Windows does not know it. */
 const NO_LINK = constants.O_NOFOLLOW ?? 0;
 
@@ -45,6 +75,8 @@ export class DiskStore implements ModelStore {
       stallMs: 60_000,
       tries: 6,
       spareBytes: SPARE_BYTES,
+      connections: 8,
+      pieceBytes: 64 * 1024 ** 2,
       ...options,
     };
   }
@@ -61,10 +93,10 @@ export class DiskStore implements ModelStore {
     const part = `${target}.part`;
     await folder(dirname(target));
     // Pods may write into this folder. A link they put here would lead our writing elsewhere.
-    for (const file of [part, `${part}.tag`])
-      if ((await lstat(file).catch(() => null))?.isFile() === false) await rm(file, { recursive: true });
+    for (const path of [part, `${part}.tag`])
+      if ((await lstat(path).catch(() => null))?.isFile() === false) await rm(path, { recursive: true });
     // A dropped connection is normal with files this large. Only attempts that get no further than ever before count.
-    let best = (await sizeOf(part)) ?? 0;
+    let best = received(await this.#state(part, file), file.sizeBytes);
     for (let failed = 0; ; ) {
       try {
         await this.#attempt(part, file, { signal, ...(token && { token }), ...(onBytes && { onBytes }) });
@@ -74,7 +106,7 @@ export class DiskStore implements ModelStore {
         const { code } = e as NodeJS.ErrnoException;
         if (code === 'ENOSPC' || code === 'EDQUOT') throw new PodkilnError('disk_full', 'The disk is full');
         if (e instanceof PodkilnError && e.code !== 'source_unreachable') throw e;
-        const have = (await sizeOf(part)) ?? 0;
+        const have = received(await this.#state(part, file), file.sizeBytes);
         failed = have > best ? 0 : failed + 1;
         best = Math.max(best, have);
         if (failed >= this.#o.tries) {
@@ -97,27 +129,69 @@ export class DiskStore implements ModelStore {
     await rm(`${part}.tag`, { force: true });
   }
 
-  async #attempt(part: string, file: RemoteFile, { signal, token, onBytes }: FetchOptions): Promise<void> {
-    const tag = await readFile(`${part}.tag`, 'utf8').catch(() => '');
+  /** What is here already. Files from before version 0.3.0 grew from the start to the end and only have a mark. */
+  async #state(part: string, file: RemoteFile): Promise<State> {
+    const text = await readFile(`${part}.tag`, 'utf8').catch(() => '');
+    const size = await sizeOf(part);
+    const all = { at: 0, end: file.sizeBytes ?? Number.POSITIVE_INFINITY };
+    if (size === null) return { tag: '', gaps: [all] };
+    if (text.startsWith('{')) {
+      try {
+        const { tag, gaps } = JSON.parse(text) as { tag: string; gaps: [number, number | null][] };
+        return { tag, gaps: gaps.map(([at, end]) => ({ at, end: end ?? Number.POSITIVE_INFINITY })) };
+      } catch {
+        return { tag: '', gaps: [all] };
+      }
+    }
     // Without a mark from the server nobody knows whether the rest still fits, unless a checksum tells later.
-    let have = tag || file.sha256 ? ((await sizeOf(part)) ?? 0) : 0;
-    if (have > 0 && have === file.sizeBytes) return onBytes?.(have);
+    if (!text && !file.sha256) return { tag: '', gaps: [all] };
+    return { tag: text, gaps: size === all.end ? [] : [{ at: size, end: Math.max(size, all.end) }] };
+  }
 
-    const stall = new AbortController();
-    let timer = setTimeout(() => stall.abort(new Error('no data')), this.#o.stallMs);
+  async #save(part: string, { tag, gaps }: State): Promise<void> {
+    const text = JSON.stringify({
+      tag,
+      gaps: joined(gaps).map((g) => [g.at, Number.isFinite(g.end) ? g.end : null]),
+    });
+    // In one step, so a power cut leaves either the old or the new state. Also replaces a link instead of following it.
+    await rm(`${part}.new`, { recursive: true, force: true });
+    await writeFile(`${part}.new`, text, { flag: 'wx' });
+    await rename(`${part}.new`, `${part}.tag`);
+  }
+
+  async #ask(file: RemoteFile, { at, end }: Gap, tag: string, token: string | null | undefined, signal: AbortSignal) {
+    const own = token && new URL(file.url).origin === new URL(this.#o.hub).origin;
+    const res = await fetchSource(file.url, {
+      signal,
+      headers: {
+        'accept-encoding': 'identity',
+        ...(own && { authorization: `Bearer ${token}` }),
+        range: `bytes=${at}-${Number.isFinite(end) ? end - 1 : ''}`,
+        ...(at > 0 && tag && { 'if-range': tag }),
+      },
+    });
+    return { res, range: /^bytes (\d+)-\d+\/(\d+)$/.exec(res.headers.get('content-range') ?? '') };
+  }
+
+  async #attempt(part: string, file: RemoteFile, { signal, token, onBytes }: Look): Promise<void> {
+    const state = await this.#state(part, file);
+    const [first] = state.gaps;
+    if (!first) return onBytes?.(received(state, file.sizeBytes));
+    const stop = new AbortController();
+    const patience = () => new Patience(AbortSignal.any([signal, stop.signal]), this.#o.stallMs);
+
+    // The first answer tells everything about the file, and its connection stays in use.
+    const lead = patience();
+    let out: FileHandle | undefined;
     try {
-      const own = token && new URL(file.url).origin === new URL(this.#o.hub).origin;
-      const res = await fetch(file.url, {
-        signal: AbortSignal.any([signal, stall.signal]),
-        headers: {
-          'accept-encoding': 'identity',
-          ...(own && { authorization: `Bearer ${token}` }),
-          ...(have > 0 && { range: `bytes=${have}-`, ...(tag && { 'if-range': tag }) }),
-        },
-      });
+      // One piece is enough when the rest may come over other connections. Otherwise the answer has to hold everything.
+      const piece = Math.min(first.end, first.at + this.#o.pieceBytes);
+      const inPieces = (state.tag || file.sha256) && (first.end > piece || state.gaps.length > 1);
+      const end = inPieces ? piece : Number.POSITIVE_INFINITY;
+      const { res, range } = await this.#ask(file, { at: first.at, end }, state.tag, token, lead.signal);
       if (res.status === 416) {
         // What is here does not fit the file any more.
-        await rm(part, { force: true });
+        await this.#forget(part);
         throw new Error('the server cannot continue');
       }
       checkAnswer(res);
@@ -125,53 +199,131 @@ export class DiskStore implements ModelStore {
         void res.body?.cancel().catch(() => {});
         throw new PodkilnError('not_a_model', 'The address leads to a web page, not to a file');
       }
-      if (res.status === 206 && tag && strongTag(res) && strongTag(res) !== tag) {
-        await rm(part, { force: true });
+      const tag = strongTag(res);
+      if (res.status === 206 && state.tag && tag && tag !== state.tag) {
+        await this.#forget(part);
         throw new Error('the file was replaced');
       }
-      if (res.status !== 206 || !res.headers.get('content-range')?.startsWith(`bytes ${have}-`)) have = 0;
+      const goesOn = res.status === 206 && Number(range?.[1]) === first.at;
+      if (res.status === 206 && !goesOn) {
+        void res.body?.cancel().catch(() => {});
+        await this.#forget(part);
+        throw new Error('the server sent another part');
+      }
       const length = res.headers.has('content-encoding') ? null : Number(res.headers.get('content-length')) || null;
-      const whole = length === null ? null : have + length;
+      const whole = goesOn ? Number(range?.[2]) : length;
       if (file.sizeBytes !== null && whole !== null && whole !== file.sizeBytes) {
-        await rm(part, { force: true });
-        await rm(`${part}.tag`, { force: true });
+        await this.#forget(part);
         throw new PodkilnError('source_changed', 'The file is not the one that was announced');
       }
       const total = file.sizeBytes ?? whole;
-      await this.#checkSpace(total === null ? 0 : total - have);
-      let looked = have;
-      const { O_WRONLY, O_CREAT, O_TRUNC } = constants;
-      await writeFile(`${part}.tag`, strongTag(res), { flag: O_WRONLY | O_CREAT | O_TRUNC | NO_LINK });
+      if (!goesOn) state.gaps = [{ at: 0, end: total ?? Number.POSITIVE_INFINITY }];
+      else if (total !== null) for (const g of state.gaps) g.end = Math.min(g.end, total);
+      state.tag = tag || (goesOn ? state.tag : '');
+      const known = () => received(state, total);
+      await this.#checkSpace(total === null ? 0 : total - known());
 
-      const out = await open(part, O_WRONLY | O_CREAT | NO_LINK | (have > 0 ? 0 : O_TRUNC));
-      try {
-        for await (const chunk of res.body ?? []) {
-          clearTimeout(timer);
-          timer = setTimeout(() => stall.abort(new Error('no data')), this.#o.stallMs);
-          // A nearly full disk may take only a part.
-          for (let done = 0; done < chunk.length; ) {
-            const { bytesWritten } = await out.write(chunk, done, chunk.length - done, have);
-            done += bytesWritten;
-            have += bytesWritten;
-          }
-          if (have - looked >= LOOK_BYTES) {
-            looked = have;
-            await this.#checkSpace(0);
-          }
-          onBytes?.(have);
+      await this.#save(part, state);
+      const { O_WRONLY, O_CREAT, O_TRUNC } = constants;
+      out = await open(part, O_WRONLY | O_CREAT | NO_LINK | (known() > 0 ? 0 : O_TRUNC));
+      // Pieces of different versions must never mix, so something has to prove that they belong together.
+      const many = goesOn && total !== null && Boolean(state.tag || file.sha256);
+      const load = new Load(state, many ? this.#o.pieceBytes : Number.POSITIVE_INFINITY);
+      const target = out;
+      let looked = known();
+      let saved = Date.now();
+      let saving = false;
+      const wrote = async () => {
+        if (known() - looked >= LOOK_BYTES) {
+          looked = known();
+          await this.#checkSpace(0);
         }
-        await out.sync();
-      } finally {
-        await out.close();
-      }
-      if (total !== null && have < total) throw new Error('the connection ended early');
-      if (total !== null && have > total) {
-        await rm(part, { force: true });
-        throw new PodkilnError('checksum_mismatch', 'The file is larger than announced');
-      }
+        if (!saving && Date.now() - saved >= SAVE_MS) {
+          saving = true;
+          // Only what is safely on the disk may count as there.
+          const now = { tag: state.tag, gaps: state.gaps.map((g) => ({ ...g })) };
+          await target.datasync();
+          await this.#save(part, now);
+          saved = Date.now();
+          saving = false;
+        }
+        onBytes?.(known());
+      };
+
+      const leading = async () => {
+        await load.fill(load.take() as Gap, res, lead, target, wrote);
+        for (let gap = load.take(); gap; gap = load.take())
+          await this.#piece(load, gap, file, token, patience(), target, wrote);
+      };
+      /** Extra connections are a bonus. One the server refuses is given up, and the others do its work. */
+      const helping = async () => {
+        for (let failed = 0; failed < 3; ) {
+          const gap = load.take();
+          if (!gap) return;
+          const before = gap.at;
+          try {
+            await this.#piece(load, gap, file, token, patience(), target, wrote);
+            failed = 0;
+          } catch (e) {
+            load.giveBack(gap);
+            if (stop.signal.aborted || signal.aborted) return;
+            if (isFinal(e)) throw e;
+            failed = gap.at > before ? 1 : failed + 1;
+            await sleep(this.#o.retryMs * 2 ** (failed - 1), undefined, { signal: stop.signal }).catch(() => {});
+          }
+        }
+      };
+      const helpers = many ? Math.min(this.#o.connections, load.pieces()) - 1 : 0;
+      const work = [leading(), ...Array.from({ length: Math.max(0, helpers) }, helping)].map((w) =>
+        w.catch((e) => {
+          stop.abort(e);
+          throw e;
+        }),
+      );
+      const ended = await Promise.allSettled(work);
+      await out.sync();
+      await this.#save(part, state);
+      const problem = ended.find((e) => e.status === 'rejected');
+      if (problem) throw stop.signal.reason ?? problem.reason;
+      if (total !== null && state.gaps.some((g) => g.at < g.end)) throw new Error('the connection ended early');
     } finally {
-      clearTimeout(timer);
+      lead.end();
+      stop.abort();
+      await out?.close();
     }
+  }
+
+  async #piece(
+    load: Load,
+    gap: Gap,
+    file: RemoteFile,
+    token: string | null | undefined,
+    patience: Patience,
+    out: FileHandle,
+    wrote: () => Promise<void>,
+  ): Promise<void> {
+    try {
+      const { res, range } = await this.#ask(file, gap, load.state.tag, token, patience.signal);
+      checkAnswer(res);
+      if (res.status !== 206 || Number(range?.[1]) !== gap.at) {
+        void res.body?.cancel().catch(() => {});
+        throw new Error('the server cannot continue');
+      }
+      const tag = strongTag(res);
+      if (tag && load.state.tag && tag !== load.state.tag) {
+        void res.body?.cancel().catch(() => {});
+        throw new Error('the file was replaced');
+      }
+      await load.fill(gap, res, patience, out, wrote);
+    } finally {
+      patience.end();
+    }
+  }
+
+  async #forget(part: string): Promise<void> {
+    await rm(part, { force: true });
+    await rm(`${part}.tag`, { force: true });
+    await rm(`${part}.new`, { force: true });
   }
 
   async #checkSpace(needed: number): Promise<void> {
@@ -183,8 +335,7 @@ export class DiskStore implements ModelStore {
   async discard(path: string, { finished = false } = {}): Promise<void> {
     const target = await this.#at(path);
     if (finished) await rm(target, { force: true });
-    await rm(`${target}.part`, { force: true });
-    await rm(`${target}.part.tag`, { force: true });
+    await this.#forget(`${target}.part`);
   }
 
   async exists(path: string): Promise<boolean> {
@@ -240,6 +391,105 @@ export class DiskStore implements ModelStore {
     return checkMount(path, [this.#root]);
   }
 }
+
+/** Ends a request when nothing arrives for a while. */
+class Patience {
+  readonly signal: AbortSignal;
+  readonly #stall = new AbortController();
+  readonly #ms: number;
+  #timer: NodeJS.Timeout | undefined;
+
+  constructor(signal: AbortSignal, ms: number) {
+    this.#ms = ms;
+    this.signal = AbortSignal.any([signal, this.#stall.signal]);
+    this.renew();
+  }
+  renew(): void {
+    clearTimeout(this.#timer);
+    this.#timer = setTimeout(() => this.#stall.abort(new Error('no data')), this.#ms);
+  }
+  end(): void {
+    clearTimeout(this.#timer);
+  }
+}
+
+/** Hands out the gaps of one file in pieces, so several connections can fill them at the same time. */
+class Load {
+  readonly state: State;
+  readonly #pieceBytes: number;
+  readonly #taken = new Set<Gap>();
+
+  constructor(state: State, pieceBytes: number) {
+    this.state = state;
+    this.#pieceBytes = pieceBytes;
+  }
+
+  pieces(): number {
+    return this.state.gaps.reduce((sum, g) => sum + Math.ceil((g.end - g.at) / this.#pieceBytes), 0);
+  }
+
+  take(): Gap | undefined {
+    const { gaps } = this.state;
+    const i = gaps.findIndex((g) => g.at < g.end && !this.#taken.has(g));
+    const gap = gaps[i];
+    if (!gap) return;
+    if (gap.end - gap.at > this.#pieceBytes) {
+      gaps.splice(i + 1, 0, { at: gap.at + this.#pieceBytes, end: gap.end });
+      gap.end = gap.at + this.#pieceBytes;
+    }
+    this.#taken.add(gap);
+    return gap;
+  }
+
+  giveBack(gap: Gap): void {
+    this.#taken.delete(gap);
+  }
+
+  /** Writes an answer into its gap and hangs up when the gap is full. */
+  async fill(gap: Gap, res: Response, patience: Patience, out: FileHandle, wrote: () => Promise<void>): Promise<void> {
+    const last = this.state.gaps.every((g) => g === gap || g.end <= gap.at);
+    for await (const chunk of res.body ?? []) {
+      patience.renew();
+      if (last && chunk.length > gap.end - gap.at)
+        throw new PodkilnError('checksum_mismatch', 'The file is larger than announced');
+      const wanted = Math.min(chunk.length, gap.end - gap.at);
+      // A nearly full disk may take only a part.
+      for (let done = 0; done < wanted; ) {
+        const { bytesWritten } = await out.write(chunk, done, wanted - done, gap.at);
+        done += bytesWritten;
+        gap.at += bytesWritten;
+      }
+      await wrote();
+      if (gap.at >= gap.end && !last) break;
+    }
+    // Without a size, the end of the answer is the end of the file.
+    if (gap.end === Number.POSITIVE_INFINITY) gap.end = gap.at;
+    if (gap.at < gap.end) throw new Error('the connection ended early');
+  }
+}
+
+/** Bytes that are here. Without a known size only the start is, up to the one gap that has no end. */
+const received = ({ gaps }: State, total: number | null): number => {
+  const end = total ?? gaps.at(-1)?.end ?? 0;
+  if (!Number.isFinite(end)) return gaps.at(-1)?.at ?? 0;
+  return end - gaps.reduce((sum, g) => sum + Math.max(0, g.end - g.at), 0);
+};
+
+/** Without the full ones, and with neighbours as one. */
+const joined = (gaps: Gap[]): Gap[] => {
+  const all: Gap[] = [];
+  for (const g of gaps) {
+    if (g.at >= g.end) continue;
+    const before = all.at(-1);
+    if (before?.end === g.at) before.end = g.end;
+    else all.push({ ...g });
+  }
+  return all;
+};
+
+/** Problems another try cannot solve. */
+const isFinal = (e: unknown) =>
+  ['ENOSPC', 'EDQUOT', 'disk_full', 'checksum_mismatch'].includes((e as NodeJS.ErrnoException).code ?? '');
 
 /** Only strong marks may be used to continue a file. */
 const strongTag = (res: Response) => {

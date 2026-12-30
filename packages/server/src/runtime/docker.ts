@@ -114,6 +114,9 @@ export class DockerRuntime implements Runtime {
       NetworkMode: this.#network,
       Privileged: false,
       SecurityOpt: ['no-new-privileges:true'],
+      // With raw packets a pod could pose as another one in the shared network and read what is meant for it.
+      CapDrop: ['NET_RAW'],
+      PidsLimit: 8192,
       Init: true,
       RestartPolicy: { Name: 'no' },
       ShmSize: 1024 ** 3,
@@ -281,6 +284,8 @@ function ignore(...codes: number[]) {
   };
 }
 
+const MAX_LINE = 65_536;
+
 /** Splits Docker's framed stdout/stderr stream into lines. */
 async function* lines(chunks: Iterable<Buffer> | AsyncIterable<Buffer>): AsyncGenerator<string> {
   let buffer: Buffer = Buffer.alloc(0);
@@ -292,9 +297,12 @@ async function* lines(chunks: Iterable<Buffer> | AsyncIterable<Buffer>): AsyncGe
       if (buffer.length < 8 + size) break;
       const source = buffer[0] ?? 1;
       const parts = ((partial[source] ?? '') + buffer.toString('utf8', 8, 8 + size)).split('\n');
-      partial[source] = parts.pop() ?? '';
+      let rest = parts.pop() ?? '';
       buffer = buffer.subarray(8 + size);
       yield* parts.map((l) => l.replace(/\r$/, ''));
+      // A line that never ends must not fill our memory.
+      for (; rest.length > MAX_LINE; rest = rest.slice(MAX_LINE)) yield rest.slice(0, MAX_LINE);
+      partial[source] = rest;
     }
   }
   yield* Object.values(partial).filter(Boolean);

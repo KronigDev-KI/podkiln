@@ -1,6 +1,6 @@
 import { timingSafeEqual } from 'node:crypto';
 import { PodkilnError } from '@podkiln/shared';
-import { eq, lt, ne } from 'drizzle-orm';
+import { and, gt, inArray, lt, notInArray } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { admin, sessions } from '../db/schema.ts';
 import { hashToken, randomToken } from '../services/secrets.ts';
@@ -57,26 +57,28 @@ export class AuthService {
   }
 
   /** Changes the password and signs out everywhere else. */
-  async changePassword(current: string, next: string, token: string, client: string): Promise<void> {
+  async changePassword(current: string, next: string, tokens: string[], client: string): Promise<void> {
     this.#attempt(client);
     if (!(await this.#matches(current))) {
       throw new PodkilnError('invalid_credentials', 'Wrong password');
     }
     this.#attempts.delete(client);
     await this.#db.update(admin).set({ passwordHash: await hashPassword(next) });
-    await this.#db.delete(sessions).where(ne(sessions.tokenHash, hashToken(token)));
+    await this.#db.delete(sessions).where(notInArray(sessions.tokenHash, ['', ...tokens].map(hashToken)));
   }
 
-  async check(token: string): Promise<boolean> {
-    const [row] = await this.#db
-      .select()
+  /** Whether one of the tokens belongs to a session. */
+  async check(tokens: string[]): Promise<boolean> {
+    if (tokens.length === 0) return false;
+    const found = await this.#db
+      .select({ hash: sessions.tokenHash })
       .from(sessions)
-      .where(eq(sessions.tokenHash, hashToken(token)));
-    return Boolean(row && row.expiresAt.getTime() > Date.now());
+      .where(and(inArray(sessions.tokenHash, tokens.map(hashToken)), gt(sessions.expiresAt, new Date())));
+    return found.length > 0;
   }
 
-  async logout(token: string): Promise<void> {
-    await this.#db.delete(sessions).where(eq(sessions.tokenHash, hashToken(token)));
+  async logout(tokens: string[]): Promise<void> {
+    if (tokens.length) await this.#db.delete(sessions).where(inArray(sessions.tokenHash, tokens.map(hashToken)));
   }
 
   async #open(): Promise<string> {

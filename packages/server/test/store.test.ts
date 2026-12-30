@@ -319,3 +319,103 @@ test('a folder that cannot be read is an error, a missing one is empty', async (
   await writeFile(join(dir, 'models'), 'not a folder');
   await expect(store().scan()).rejects.toThrow();
 });
+
+/** Sends what was asked for, from start to end, in small bites so that several pieces overlap. */
+const ranged =
+  ({ most = Number.POSITIVE_INFINITY, bite = 5000, tag = '"one"', body = BODY } = {}) =>
+  (req: IncomingMessage, res: ServerResponse) => {
+    open_++;
+    peak = Math.max(peak, open_);
+    res.once('close', () => open_--);
+    if (open_ > most) return void res.writeHead(429).end();
+    const [, from = '0', to = ''] = /bytes=(\d+)-(\d*)/.exec(req.headers.range ?? '') ?? [];
+    const [start, end] = [Number(from), to ? Number(to) + 1 : body.length];
+    res.writeHead(206, {
+      etag: tag,
+      'content-length': end - start,
+      'content-range': `bytes ${start}-${end - 1}/${body.length}`,
+    });
+    const send = (at: number): void => {
+      if (at >= end) return void res.end();
+      if (res.destroyed) return;
+      res.write(body.subarray(at, Math.min(end, at + bite)), () => setTimeout(send, 1, at + bite));
+    };
+    send(start);
+  };
+let open_ = 0;
+let peak = 0;
+const fast = (over = {}, options = {}) =>
+  store({ connections: 4, pieceBytes: 40_000 }).fetch(
+    'text/a.gguf',
+    { url: `${base}/a.gguf`, name: 'a.gguf', sizeBytes: null, sha256: null, ...over },
+    { signal: AbortSignal.timeout(5000), ...options },
+  );
+
+test('large files load over several connections and come out whole', async () => {
+  open_ = peak = 0;
+  answer = ranged();
+  const progress: number[] = [];
+  await fast({ sha256: SHA }, { onBytes: (n: number) => progress.push(n) });
+  expect((await saved()).equals(BODY)).toBe(true);
+  expect(peak).toBe(4);
+  expect(progress.at(-1)).toBe(BODY.length);
+  expect(progress).toEqual([...progress].sort((a, b) => a - b));
+  expect(await left()).toEqual(['a.gguf']);
+});
+
+test('after a stop with several connections only the missing pieces are loaded', async () => {
+  answer = ranged();
+  let got = 0;
+  const stop = new AbortController();
+  const onBytes = (n: number) => {
+    got = n;
+    if (n > 150_000) stop.abort();
+  };
+  await expect(fast({}, { signal: stop.signal, onBytes })).rejects.toThrow();
+  let sent = 0;
+  answer = (req, res) => {
+    const write = res.write.bind(res) as (...a: unknown[]) => boolean;
+    res.write = ((chunk: Buffer, ...rest: unknown[]) => {
+      sent += chunk.length;
+      return write(chunk, ...rest);
+    }) as typeof res.write;
+    ranged()(req, res);
+  };
+  await fast();
+  expect((await saved()).equals(BODY)).toBe(true);
+  // What was on its way when it stopped is sent again.
+  expect(sent).toBeLessThan(BODY.length - got + 40_000);
+});
+
+test('a server that allows one connection only still gives the whole file', async () => {
+  open_ = 0;
+  answer = ranged({ most: 1 });
+  await fast({ sha256: SHA });
+  expect((await saved()).equals(BODY)).toBe(true);
+});
+
+test('broken connections in the middle of pieces do not matter', async () => {
+  answer = (req, res) => {
+    ranged()(req, res);
+    if (seen.length % 3 === 0) setTimeout(() => res.destroy(), 4);
+  };
+  await fast({ sha256: SHA });
+  expect((await saved()).equals(BODY)).toBe(true);
+});
+
+test('pieces of two versions never mix', async () => {
+  const other = randomBytes(BODY.length);
+  answer = (req, res) => ranged(seen.length < 4 ? {} : { tag: '"two"', body: other })(req, res);
+  await fast();
+  expect((await saved()).equals(other)).toBe(true);
+});
+
+test('a file that an older Podkiln began is continued', async () => {
+  await mkdir(join(dir, 'models/text'), { recursive: true });
+  await writeFile(join(dir, 'models/text/a.gguf.part'), BODY.subarray(0, 120_000));
+  await writeFile(join(dir, 'models/text/a.gguf.part.tag'), '"one"');
+  answer = ranged();
+  await fast();
+  expect((await saved()).equals(BODY)).toBe(true);
+  expect(seen.map((r) => Number(/=(\d+)/.exec(r.headers.range ?? '')?.[1])).sort((a, b) => a - b)[0]).toBe(120_000);
+});

@@ -474,6 +474,44 @@ export const de: Messages = {
     badJson: 'Das ist kein gültiges JSON.',
     send: 'Anfrage senden',
     real: 'Das ändert deinen echten Server.',
+    file: {
+      button: 'Als Datei speichern',
+      dialog: 'API als Datei speichern',
+      dialogLead: 'Eine Textdatei (Markdown), die alles erklärt. Gib sie einer anderen Person oder einer KI.',
+      scope: 'Für',
+      all: 'Den ganzen Server',
+      scopeAll: 'Alle Aufrufe, auch die zum Verwalten von Templates, Pods und Modellen.',
+      scopeApp: 'Nur diese App: ihre Pods, ihre Adresse und die Aufrufe, die sie benutzen darf.',
+      access: 'Zugangsdaten mitgeben',
+      accessHint:
+        'Schreibt die geheime Adresse der App hinein und legt einen neuen API-Schlüssel nur für diese App an. Wer die Datei hat, kann die App benutzen. Um das zu beenden, lösche den Schlüssel und ersetze die Adresse.',
+      save: 'Datei speichern',
+      keyName: (app) => `Datei für ${app}`,
+      title: 'Podkiln-API',
+      lead: (origin, version, date) =>
+        `Diese Datei erklärt, wie du den Podkiln-Server unter ${origin} aus eigenen Programmen benutzt. Sie ist für Menschen und KI-Assistenten gedacht und braucht keine weitere Quelle. Podkiln betreibt KI-Modelle in Containern („Pods“) auf einem Rechner, startet sie bei Bedarf und teilt den Grafikspeicher zwischen ihnen auf. Eine „App“ ist ein Programm, das einen oder mehrere dieser Pods benutzt. Vom Server selbst geschrieben, Version ${version}, ${date}.`,
+      careful: 'Diese Datei enthält Zugangsdaten. Wer sie hat, kann die App benutzen. Veröffentliche sie nicht.',
+      start: 'Kurz gesagt',
+      keyApp:
+        'Schicke den API-Schlüssel bei jedem Aufruf von /api/v1 mit, als „Authorization: Bearer <Schlüssel>“. Die Adresse der App braucht keinen Schlüssel, weil sie selbst ein Geheimnis enthält.',
+      rules:
+        'Ein Modell zu laden kann Minuten dauern. Nimm ein Zeitlimit von mindestens 300 Sekunden, und wiederhole eine Anfrage nach 503, sobald die Sekunden aus „Retry-After“ um sind. Schreib Schlüssel und die Adresse einer App nie in Code, den andere sehen können.',
+      certificate:
+        'Der Server benutzt HTTPS. Vertraut dein Programm dem Zertifikat nicht, hat der Server es selbst ausgestellt. Frag dann den Betreiber nach dem Stammzertifikat und hinterlege es in deinem Programm, statt die Prüfung abzuschalten.',
+      app: (name) => `Die App „${name}“`,
+      appText: (slug) => `In der Steuer-API heißt diese App „${slug}“.`,
+      pods: 'Pods zur Auswahl',
+      selected: 'gerade gewählt',
+      secret: 'Die Adresse der App. Alles, was dahinter steht, geht an den gewählten Pod:',
+      askAddress:
+        'Die Adresse der App steht nicht in dieser Datei, weil sie ein Geheimnis enthält. Frag den Betreiber danach und nach einem API-Schlüssel. Weiter unten steht „$APP“ für diese Adresse.',
+      kobold:
+        'Unter dieser Adresse antwortet KoboldCpp. Programme für OpenAI funktionieren mit der Basisadresse „$APP/v1“ und einem beliebigen Schlüssel. KoboldCpp hat auch eigene Aufrufe, etwa „$APP/api/v1/generate“ für Text und „$APP/sdapi/v1/txt2img“ für Bilder, falls ein Bildmodell geladen ist. Zum Beispiel:',
+      comfy:
+        'Unter dieser Adresse antwortet ComfyUI mit seiner eigenen API, etwa „$APP/prompt“ zum Einreihen eines Workflows und „$APP/history“ für die Ergebnisse.',
+      hello: 'Hallo!',
+      codes: 'Fehlercodes',
+    },
     groups: {
       control: 'Für deine Programme',
       templates: 'Templates',
@@ -504,7 +542,8 @@ export const de: Messages = {
     hub: 'Hugging Face',
     hubLead: 'Nur nötig für Modelle, die ein Konto verlangen.',
     token: 'Zugriffstoken',
-    tokenHint: 'Podkiln speichert es verschlüsselt und zeigt es nie wieder an.',
+    tokenHint:
+      'Nur für Modelle nötig, die ein Konto verlangen. Downloads macht es nicht schneller. Podkiln speichert es verschlüsselt und zeigt es nie wieder an.',
     tokenSet: 'Ein Token ist gespeichert. Gib ein neues ein, um es zu ersetzen.',
     keys: 'API-Schlüssel',
     keysLead: 'Damit starten und stoppen Programme deine Pods.',

@@ -7,6 +7,7 @@ import { useLocation } from 'wouter';
 import { useI18n } from '../i18n/index.tsx';
 import { api } from '../lib/api.ts';
 import { refresh, useTemplates } from '../lib/data.ts';
+import { fileName, saveFile } from '../lib/save.ts';
 import type { Template } from '../lib/types.ts';
 import { ImportDialog } from '../ui/ImportDialog.tsx';
 import { Button, ButtonLink, Confirm, Empty, Glyph, IconButton, Loaded } from '../ui/kit.tsx';
@@ -45,10 +46,7 @@ export function Templates() {
   const save = async (x: Template) => {
     try {
       const text = JSON.stringify(await api.get(`/admin/templates/${x.id}/export`), null, 2);
-      const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-      const name = x.name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-');
-      Object.assign(document.createElement('a'), { href: url, download: `${name}.podkiln.json` }).click();
-      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      saveFile(`${fileName(x.name)}.podkiln.json`, text, 'application/json');
     } catch (e) {
       toast.error(e);
     }

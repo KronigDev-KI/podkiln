@@ -12,6 +12,8 @@ export interface Adapter {
 }
 
 const TIMEOUT_MS = 4000;
+/** A long ComfyUI queue takes a few megabytes. */
+const MAX_BYTES = 32 * 1024 ** 2;
 
 // Not fetch(): it refuses ports like 6000 or 6667, which a pod may well use.
 const get = (url: string) => request(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
@@ -22,7 +24,14 @@ export async function getJson(url: string): Promise<unknown> {
     await body.dump();
     throw new Error(`${url} answered ${statusCode}`);
   }
-  return body.json();
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of body) {
+    size += chunk.length;
+    if (size > MAX_BYTES) throw new Error(`${url} answered with more than ${MAX_BYTES} bytes`);
+    chunks.push(chunk);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
 export async function statusOf(url: string): Promise<number | null> {

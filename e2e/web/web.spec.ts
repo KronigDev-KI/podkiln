@@ -378,3 +378,34 @@ test('a call can be tried on its page, and a wrong key does not sign out the das
   await expect(page.getByRole('status').filter({ hasText: '200' })).toContainText(pod?.name ?? '-');
   for (const k of await api(page, 'GET', '/keys')) if (k.name === 'Docs') await api(page, 'DELETE', `/keys/${k.id}`);
 });
+
+test('the API can be saved as a file, for one app also with access', async ({ page, t }) => {
+  const r = t.reference;
+  const saved = async () => {
+    const waiting = page.waitForEvent('download');
+    await page.getByRole('button', { name: r.file.save }).click();
+    const file = await waiting;
+    const chunks: Buffer[] = [];
+    for await (const chunk of await file.createReadStream()) chunks.push(chunk);
+    return { name: file.suggestedFilename(), text: Buffer.concat(chunks).toString('utf8') };
+  };
+  await page.goto('/reference');
+  await page.getByRole('button', { name: r.file.button }).click();
+  const all = await saved();
+  expect(all.name).toBe('podkiln-api.md');
+  expect(all.text).toContain('/api/admin/pods');
+  expect(all.text).not.toMatch(/undefined|\[object/);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  const [app] = await api(page, 'GET', '/apps');
+  await page.getByRole('button', { name: r.file.button }).click();
+  await page.getByLabel(r.file.scope, { exact: true }).selectOption({ label: app.name });
+  await page.getByRole('switch', { name: r.file.access }).click();
+  const one = await saved();
+  expect(one.text).not.toContain('/api/admin');
+  const key = /PODKILN_KEY="(pk_[^"]+)"/.exec(one.text)?.[1] ?? '';
+  const res = await page.request.get(`/api/v1/apps/${app.slug}`, { headers: { authorization: `Bearer ${key}` } });
+  expect(res.status()).toBe(200);
+  for (const k of await api(page, 'GET', '/keys'))
+    if (k.name === r.file.keyName(app.name)) await api(page, 'DELETE', `/keys/${k.id}`);
+});

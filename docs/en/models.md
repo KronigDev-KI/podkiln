@@ -12,11 +12,11 @@ All models are in one folder that every pod can share. A model that five pods us
 
 Then choose the file and the kind of model. Podkiln suggests the kind from the name; correct it if it is wrong, because it decides the folder. Split GGUF files appear as one model and are loaded together.
 
-Downloads run one after another. They continue after a restart of Podkiln. If the source names a checksum, it is verified at the end. A failed download keeps what it has, and **Try again** continues it.
+Downloads run one after another. Large files load over eight connections at the same time, because many servers limit the speed of each one. They continue after a restart of Podkiln. If the source names a checksum, it is verified at the end. A failed download keeps what it has, and **Try again** continues it.
 
 ## Protected models
 
-Some repositories require an account. Accept their terms on Hugging Face, create an access token there, and store it under **Settings → Hugging Face**. Podkiln keeps it encrypted and sends it only to Hugging Face.
+Most models need no account, and a token does not make downloads faster. But some repositories require an account. Accept their terms on Hugging Face, create an access token there, and store it under **Settings → Hugging Face**. Podkiln keeps it encrypted and sends it only to Hugging Face.
 
 ## Adding files by hand
 

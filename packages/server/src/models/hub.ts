@@ -8,6 +8,7 @@ import {
   type RemoteModel,
   splitPart,
 } from '@podkiln/shared';
+import { fetchSource } from './source.ts';
 
 type Entry = { type: string; path: string; size: number; lfs?: { oid: string; size: number } };
 type Place = { repo: string; revision: string; path: string };
@@ -100,11 +101,13 @@ export async function inspectDirect(address: string): Promise<RemoteModel[]> {
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), 20_000);
   try {
-    const res = await fetch(address, { headers: { 'accept-encoding': 'identity' }, signal: abort.signal }).catch(
-      (e) => {
-        throw new PodkilnError('source_unreachable', `The source cannot be reached: ${e.message}`);
-      },
-    );
+    const res = await fetchSource(address, {
+      headers: { 'accept-encoding': 'identity' },
+      signal: abort.signal,
+    }).catch((e) => {
+      if (e instanceof PodkilnError) throw e;
+      throw new PodkilnError('source_unreachable', `The source cannot be reached: ${e.message}`);
+    });
     checkAnswer(res);
     const disposition = res.headers.get('content-disposition') ?? '';
     const starred = /filename\*=(?:UTF-8'')([^;]+)/i.exec(disposition)?.[1];

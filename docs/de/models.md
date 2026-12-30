@@ -12,11 +12,11 @@ Alle Modelle liegen in einem Ordner, den sich die Pods teilen. Auch wenn fünf P
 
 Danach wählst du die Datei und die Art des Modells. Podkiln schlägt die Art anhand des Namens vor. Korrigiere sie, wenn sie nicht stimmt, denn sie bestimmt den Ordner. Geteilte GGUF-Dateien erscheinen als ein Modell und werden zusammen geladen.
 
-Downloads laufen nacheinander. Nach einem Neustart von Podkiln gehen sie weiter. Nennt die Quelle eine Prüfsumme, wird sie am Ende verglichen. Ein fehlgeschlagener Download behält, was schon da ist, und **Erneut versuchen** setzt ihn fort.
+Downloads laufen nacheinander. Große Dateien laden über acht Verbindungen gleichzeitig, weil viele Server jede einzelne bremsen. Nach einem Neustart von Podkiln gehen sie weiter. Nennt die Quelle eine Prüfsumme, wird sie am Ende verglichen. Ein fehlgeschlagener Download behält, was schon da ist, und **Erneut versuchen** setzt ihn fort.
 
 ## Geschützte Modelle
 
-Manche Repositorys verlangen ein Konto. Stimme ihren Bedingungen auf Hugging Face zu, erstelle dort ein Zugriffstoken und trag es unter **Einstellungen → Hugging Face** ein. Podkiln speichert es verschlüsselt und schickt es nur an Hugging Face.
+Die meisten Modelle brauchen kein Konto, und ein Token macht Downloads nicht schneller. Manche Repositorys verlangen aber eines. Stimme ihren Bedingungen auf Hugging Face zu, erstelle dort ein Zugriffstoken und trag es unter **Einstellungen → Hugging Face** ein. Podkiln speichert es verschlüsselt und schickt es nur an Hugging Face.
 
 ## Dateien von Hand hinzufügen
 

@@ -2,6 +2,29 @@
 
 All notable changes to this project are written here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-30
+
+### Added
+
+- **Save as file** on the API page: one text file that explains the whole API, for another person or an AI. It can also cover a single app, and include its address and a new key if you want.
+
+### Changed
+
+- Large model files load over eight connections at the same time. Many servers limit the speed of each connection, so this is often several times faster. Downloads that an older version began are continued.
+- The settings explain when a Hugging Face token is needed.
+- A program that asks for the same pod again while its first request is open gets that request instead of a new one.
+
+### Security
+
+- Pods can no longer send raw network packets. A malicious image could have used them to read the traffic of the dashboard and of other pods, including the password when Podkiln runs without HTTPS.
+- A template can no longer mount a folder inside another one it may change. Two pods of a malicious template could have reached any folder of the machine that way. Pods made from such a template do not start any more.
+- With HTTPS, failed sign-ins are counted per device. Before, any device in the network could lock out all others.
+- A page of a pod can no longer get in the way of signing in by planting a cookie.
+- Deleting a key, replacing an address, signing out or taking a pod from an app also ends connections that are open already.
+- A source on the internet can no longer redirect a download into your own network.
+- Pods have a limit for processes, and very large answers and log lines of a pod no longer fill the memory of Podkiln.
+- Removed an unused package and replaced an outdated one that is only used for development.
+
 ## [0.2.1] - 2026-12-30
 
 ### Security
@@ -37,6 +60,7 @@ First version. Not tested with real AI programs yet.
 - Demo mode without a GPU
 - Optional HTTPS with Caddy
 
+[0.3.0]: https://github.com/KronigDev/podkiln/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/KronigDev/podkiln/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/KronigDev/podkiln/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/KronigDev/podkiln/releases/tag/v0.1.0

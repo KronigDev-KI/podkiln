@@ -14,7 +14,7 @@ import { asc, eq, isNotNull, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { appPods, apps, models, podModels, pods } from '../db/schema.ts';
 import { needMB } from '../planner/memory.ts';
-import { checkMount } from '../runtime/mounts.ts';
+import { checkVolumes } from '../runtime/mounts.ts';
 import type { ResolvedPod } from '../runtime/types.ts';
 import { maskEnv, openEnv, sealEnv } from './env.ts';
 import type { TemplateService } from './templates.ts';
@@ -196,9 +196,7 @@ export class PodService {
       image: template.image,
       ...(template.command && { command: template.command.map((c) => renderText(c, vars)) }),
       env: renderEnv(merged, vars),
-      volumes: await Promise.all(
-        template.volumes.map(async (v) => ({ ...v, host: await checkMount(v.host, this.#roots) })),
-      ),
+      volumes: await checkVolumes(template.volumes, this.#roots),
       gpu: template.gpu,
       containerPort: template.ports[0]?.container ?? 80,
       adapter: template.adapter,

@@ -4,6 +4,8 @@ There are three ways to use Podkiln from your own programs. For most of them the
 
 This page explains how things work together. Every single call with its fields, answers and errors is in the dashboard under **API**, where you can also try it. `/api/openapi.json` describes the same for tools.
 
+To hand the API to another person or an AI, use **Save as file** there. The file explains everything in one text, for the whole server or for one app. For an app you can include access: its address and a new key only for it.
+
 ## 1. The address of an app
 
 For programs that only know a base address. Create an [app](apps.md), choose its pods and copy its address:
