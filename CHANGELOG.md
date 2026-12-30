@@ -2,6 +2,12 @@
 
 All notable changes to this project are written here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-30
+
+### Security
+
+- The guide for automatic updates now shows how the runner on your server refuses every job that is not a push to `main`.
+
 ## [0.2.0] - 2026-12-30
 
 ### Added
@@ -31,5 +37,6 @@ First version. Not tested with real AI programs yet.
 - Demo mode without a GPU
 - Optional HTTPS with Caddy
 
+[0.2.1]: https://github.com/KronigDev/podkiln/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/KronigDev/podkiln/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/KronigDev/podkiln/releases/tag/v0.1.0

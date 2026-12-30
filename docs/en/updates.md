@@ -40,9 +40,23 @@ With a runner from GitHub on your server, Podkiln updates itself after every pus
 
 3. **Install the runner.** GitHub shows the commands under **Settings → Actions → Runners → New self-hosted runner**. Run them as `gh-runner` in `/opt/actions-runner`, give the runner the label `podkiln`, and install it as a service with `sudo ./svc.sh install gh-runner && sudo ./svc.sh start`.
 
-4. **Switch it on.** Create the variable `AUTO_DEPLOY` with the value `true` under **Settings → Secrets and variables → Actions → Variables**. With any other value nothing is installed; the tests still run.
+4. **Let it refuse everything else.** The runner calls this script before every job and stops when it fails. Replace `<owner>` with your account on GitHub:
 
-5. **Public repositories:** Under **Settings → Actions → General**, require approval for all external contributors. Otherwise a pull request could run its own code on your server. Read the workflow files of a pull request before you approve it.
+   ```bash
+   sudo tee /usr/local/bin/podkiln-runner-guard.sh > /dev/null <<'EOF'
+   #!/bin/sh
+   [ "$GITHUB_REPOSITORY $GITHUB_EVENT_NAME $GITHUB_REF" = "<owner>/podkiln push refs/heads/main" ] && exit
+   echo "This runner only accepts pushes to main." >&2
+   exit 1
+   EOF
+   sudo chmod 755 /usr/local/bin/podkiln-runner-guard.sh
+   echo ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/bin/podkiln-runner-guard.sh | sudo tee -a /opt/actions-runner/.env
+   cd /opt/actions-runner && sudo ./svc.sh stop && sudo ./svc.sh start
+   ```
+
+5. **Switch it on.** Create the variable `AUTO_DEPLOY` with the value `true` under **Settings → Secrets and variables → Actions → Variables**. With any other value nothing is installed; the tests still run.
+
+6. **Public repositories:** Under **Settings → Actions → General**, require approval for all external contributors. Otherwise a pull request could run its own code on your server. Read the workflow files of a pull request before you approve it.
 
 ## Backups
 

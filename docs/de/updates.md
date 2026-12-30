@@ -40,9 +40,23 @@ Mit einem Runner von GitHub auf deinem Server aktualisiert sich Podkiln nach jed
 
 3. **Runner installieren.** GitHub zeigt die Befehle unter **Settings → Actions → Runners → New self-hosted runner**. Führe sie als `gh-runner` in `/opt/actions-runner` aus, gib dem Runner das Label `podkiln` und richte ihn mit `sudo ./svc.sh install gh-runner && sudo ./svc.sh start` als Dienst ein.
 
-4. **Einschalten.** Leg unter **Settings → Secrets and variables → Actions → Variables** die Variable `AUTO_DEPLOY` mit dem Wert `true` an. Bei jedem anderen Wert wird nichts installiert; die Tests laufen trotzdem.
+4. **Alles andere ablehnen lassen.** Der Runner ruft dieses Skript vor jedem Auftrag auf und bricht ab, wenn es fehlschlägt. Ersetze `<owner>` durch dein Konto bei GitHub:
 
-5. **Öffentliche Repositorys:** Verlange unter **Settings → Actions → General** eine Freigabe für alle externen Mitwirkenden. Sonst könnte ein Pull Request eigenen Code auf deinem Server ausführen. Lies die Workflow-Dateien eines Pull Requests, bevor du ihn freigibst.
+   ```bash
+   sudo tee /usr/local/bin/podkiln-runner-guard.sh > /dev/null <<'EOF'
+   #!/bin/sh
+   [ "$GITHUB_REPOSITORY $GITHUB_EVENT_NAME $GITHUB_REF" = "<owner>/podkiln push refs/heads/main" ] && exit
+   echo "This runner only accepts pushes to main." >&2
+   exit 1
+   EOF
+   sudo chmod 755 /usr/local/bin/podkiln-runner-guard.sh
+   echo ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/bin/podkiln-runner-guard.sh | sudo tee -a /opt/actions-runner/.env
+   cd /opt/actions-runner && sudo ./svc.sh stop && sudo ./svc.sh start
+   ```
+
+5. **Einschalten.** Leg unter **Settings → Secrets and variables → Actions → Variables** die Variable `AUTO_DEPLOY` mit dem Wert `true` an. Bei jedem anderen Wert wird nichts installiert; die Tests laufen trotzdem.
+
+6. **Öffentliche Repositorys:** Verlange unter **Settings → Actions → General** eine Freigabe für alle externen Mitwirkenden. Sonst könnte ein Pull Request eigenen Code auf deinem Server ausführen. Lies die Workflow-Dateien eines Pull Requests, bevor du ihn freigibst.
 
 ## Sicherungen
 
