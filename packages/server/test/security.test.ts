@@ -1,3 +1,4 @@
+import dns from 'node:dns';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { fetch, Response } from 'undici';
@@ -15,6 +16,7 @@ vi.mock('undici', async (original) => {
   return { ...real, fetch: vi.fn(real.fetch) };
 });
 
+type LookupAll = (error: Error | null, found: dns.LookupAddress[]) => void;
 let s: TestServer;
 let servers: Server[] = [];
 beforeEach(async () => {
@@ -212,6 +214,17 @@ describe('model sources', () => {
     });
     expect(asked).toBe(0);
     expect((await fetchSource(address, init())).status).toBe(200);
+  });
+
+  test('a source in the own network cannot turn into one on the internet', async () => {
+    const lookup = vi
+      .spyOn(dns, 'lookup')
+      .mockImplementation(((_host: string, _o: unknown, done: LookupAll) =>
+        done(null, [{ address: '1.1.1.1', family: 4 }])) as never);
+    await expect(fetchSource('http://nas.test/x', { ...init(), home: true })).rejects.toMatchObject({
+      message: expect.stringContaining('changes its address'),
+    });
+    lookup.mockRestore();
   });
 
   test('parts of a file never share a connection', async () => {

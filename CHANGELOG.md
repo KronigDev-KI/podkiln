@@ -2,6 +2,13 @@
 
 All notable changes to this project are written here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.3] - 2026-12-30
+
+### Security
+
+- Links that contain `..` are followed exactly as the system does when Podkiln checks the folders of a pod.
+- A download source in your own network can no longer turn into one on the internet by changing its address, or the other way round.
+
 ## [0.3.2] - 2026-12-30
 
 ### Changed
@@ -88,6 +95,7 @@ First version. Not tested with real AI programs yet.
 - Demo mode without a GPU
 - Optional HTTPS with Caddy
 
+[0.3.3]: https://github.com/KronigDev/podkiln/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/KronigDev/podkiln/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/KronigDev/podkiln/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/KronigDev/podkiln/compare/v0.2.1...v0.3.0

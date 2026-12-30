@@ -220,6 +220,13 @@ describe('checkMount', () => {
     for (const host of ['changing/link', 'changing/link/deeper', 'detour'])
       await expect(checkBeside(at(host), at('changing'), roots)).rejects.toMatchObject({ code: 'path_not_allowed' });
     await checkBeside(at('elsewhere'), at('changing'), roots);
+    // "..", taken after the link, ends up next to the folder it leads to.
+    const linked = await symlink('changing/link/../far', join(dir, 'root/dots'), 'dir').then(
+      () => process.platform !== 'win32',
+      () => false,
+    );
+    if (linked)
+      await expect(checkBeside(at('dots'), at('changing'), roots)).rejects.toMatchObject({ code: 'path_not_allowed' });
     await symlink(join(dir, 'root/loop'), join(dir, 'root/loop'), 'junction');
     await expect(checkBeside(at('loop'), [], roots)).rejects.toMatchObject({ code: 'path_not_allowed' });
     await checkBeside(at('loop'), [], roots, false);

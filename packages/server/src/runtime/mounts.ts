@@ -39,6 +39,7 @@ async function way(path: string): Promise<string[]> {
   let at = parse(path).root;
   let rest = relative(at, path).split(sep).filter(Boolean);
   for (let links = 0; rest.length > 0; ) {
+    // Taken one by one as the system does: ".." after a link leaves the folder the link leads to.
     const next = join(at, rest.shift() ?? '');
     seen.push(next);
     const found = await lstat(next).catch((e: NodeJS.ErrnoException) => {
@@ -50,9 +51,10 @@ async function way(path: string): Promise<string[]> {
       continue;
     }
     if (++links > 40) throw new Error('too many links');
-    const target = resolve(at, await readlink(next));
-    at = parse(target).root;
-    rest = [...relative(at, target).split(sep).filter(Boolean), ...rest];
+    const target = await readlink(next);
+    const { root } = parse(target);
+    if (root) at = resolve(root);
+    rest = [...target.slice(root.length).split(sep).filter(Boolean), ...rest];
   }
   return seen;
 }

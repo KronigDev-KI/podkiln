@@ -1,4 +1,4 @@
-import { lookup as resolveName } from 'node:dns';
+import dns from 'node:dns';
 import { lookup } from 'node:dns/promises';
 import { BlockList, isIP, type LookupFunction } from 'node:net';
 import { PodkilnError } from '@podkiln/shared';
@@ -33,18 +33,24 @@ export async function leadsHome(url: URL): Promise<boolean> {
 
 const intoYourNetwork = () => new PodkilnError('source_unreachable', 'The source sends us into your own network');
 
-/** Looks up names for connections to the internet. A name can lead somewhere else each time, so this is where it counts. */
-export const lookupOutside: LookupFunction = (host, options, done) =>
-  resolveName(host, { ...options, all: true }, (error, found) => {
-    if (error) return done(error, []);
-    if (found.length === 0 || found.some((a) => isHome(a.address))) return done(intoYourNetwork(), []);
-    if (options.all) return done(null, found);
-    done(null, found[0]?.address ?? '', found[0]?.family);
-  });
+/** Looks up names when connecting. A name can lead somewhere else each time, so this is where it counts. */
+const lookupOnly =
+  (home: boolean): LookupFunction =>
+  (host, options, done) =>
+    dns.lookup(host, { ...options, all: true }, (error, found) => {
+      if (error) return done(error, []);
+      if (found.length === 0 || found.some((a) => isHome(a.address) !== home))
+        return done(
+          home ? new PodkilnError('source_unreachable', 'The source changes its address') : intoYourNetwork(),
+          [],
+        );
+      if (options.all) return done(null, found);
+      done(null, found[0]?.address ?? '', found[0]?.family);
+    });
 
 // Over HTTP/2 all parts of a file would share one connection, and with it one speed limit.
-const ANYWHERE = new Agent({ allowH2: false });
-const OUTSIDE = new Agent({ allowH2: false, connect: { lookup: lookupOutside } });
+const HOME_ONLY = new Agent({ allowH2: false, connect: { lookup: lookupOnly(true) } });
+const OUTSIDE = new Agent({ allowH2: false, connect: { lookup: lookupOnly(false) } });
 
 type Init = {
   headers: Record<string, string>;
@@ -69,7 +75,7 @@ export async function fetchSource(address: string, { headers, signal, home }: In
       headers: sent,
       signal,
       redirect: 'manual',
-      dispatcher: allowed ? ANYWHERE : OUTSIDE,
+      dispatcher: allowed ? HOME_ONLY : OUTSIDE,
     }).catch((e) => {
       throw e.cause instanceof PodkilnError ? e.cause : e;
     });
