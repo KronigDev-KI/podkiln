@@ -10,7 +10,7 @@ import type { ApiKey } from '../lib/types.ts';
 import { type Errors, validate } from '../lib/validate.ts';
 import { Section, showFirstError } from '../ui/Form.tsx';
 import { Button, ButtonLink, Confirm, CopyButton, Field, IconButton, Loaded, NumberInput, Select } from '../ui/kit.tsx';
-import { Page } from '../ui/Shell.tsx';
+import { Page, Version } from '../ui/Shell.tsx';
 import { useToast } from '../ui/toast.tsx';
 
 export function Settings() {
@@ -22,6 +22,7 @@ export function Settings() {
       <Token />
       <Keys />
       <Account />
+      <Version />
     </Page>
   );
 }

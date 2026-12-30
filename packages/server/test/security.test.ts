@@ -1,12 +1,19 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { fetch, Response } from 'undici';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { WebSocket, WebSocketServer } from 'ws';
 import { getJson } from '../src/adapters/types.ts';
 import { buildApp } from '../src/app.ts';
 import { RECHECK } from '../src/auth/recheck.ts';
 import { fetchSource, isHome } from '../src/models/source.ts';
+import { isOurCookie } from '../src/proxy/forward.ts';
 import { PASSWORD, readUntil, type TestServer, testServer } from './helpers/server.ts';
+
+vi.mock('undici', async (original) => {
+  const real = await original<typeof import('undici')>();
+  return { ...real, fetch: vi.fn(real.fetch) };
+});
 
 let s: TestServer;
 let servers: Server[] = [];
@@ -35,9 +42,6 @@ describe('the session cookie', () => {
     const status = async () => (await s.app.inject({ url: '/api/auth/status', headers: shadowed })).json().signedIn;
     expect(await status()).toBe(true);
     expect((await s.app.inject({ url: '/api/admin/pods', headers: shadowed })).statusCode).toBe(200);
-    const change = { current: PASSWORD, next: 'another long password' };
-    await s.app.inject({ method: 'POST', url: '/api/auth/password', headers: shadowed, payload: change });
-    expect(await status()).toBe(true);
     await s.app.inject({ method: 'POST', url: '/api/auth/logout', headers: shadowed });
     expect(await status()).toBe(false);
   });
@@ -180,12 +184,40 @@ describe('model sources', () => {
   const init = () => ({ headers: { authorization: 'Bearer hf' }, signal: AbortSignal.timeout(5000) });
 
   test('a public source must not send us home', async () => {
-    const fake = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValue(new Response(null, { status: 302, headers: { location: 'http://192.168.2.1/reboot' } }));
+    vi.mocked(fetch).mockResolvedValueOnce(
+      new Response(null, { status: 302, headers: { location: 'http://192.168.2.1/reboot' } }),
+    );
+    const before = vi.mocked(fetch).mock.calls.length;
     await expect(fetchSource('https://1.1.1.1/x.gguf', init())).rejects.toMatchObject({ code: 'source_unreachable' });
-    expect(fake).toHaveBeenCalledTimes(1);
-    fake.mockRestore();
+    expect(vi.mocked(fetch).mock.calls.length).toBe(before + 1);
+  });
+
+  test('a name that leads home only when connecting is refused', async () => {
+    let asked = 0;
+    const base = await serve(createServer((_req, res) => res.end(`${++asked}`)));
+    const address = base.replace('127.0.0.1', 'localhost');
+    await expect(fetchSource(address, { ...init(), home: false })).rejects.toMatchObject({
+      code: 'source_unreachable',
+      message: expect.stringContaining('own network'),
+    });
+    expect(asked).toBe(0);
+    expect((await fetchSource(address, init())).status).toBe(200);
+  });
+
+  test('parts of a file never share a connection', async () => {
+    const seen = new Set<unknown>();
+    const waiting: (() => void)[] = [];
+    const base = await serve(
+      createServer((req, res) => {
+        seen.add(req.socket);
+        waiting.push(() => res.end('x'));
+        if (waiting.length === 4) for (const go of waiting) go();
+      }),
+    );
+    await Promise.all([1, 2, 3, 4].map(() => fetchSource(base, init())));
+    expect(seen.size).toBe(4);
+    const agents = vi.mocked(fetch).mock.calls.map(([, o]) => o?.dispatcher);
+    expect(agents.every(Boolean)).toBe(true);
   });
 
   test('a redirect to another server does not carry the token along', async () => {
@@ -205,4 +237,34 @@ describe('model sources', () => {
     expect(await (await fetchSource(`${first}/a`, init())).text()).toBe('model');
     expect(seen).toEqual(['Bearer hf', 'Bearer hf', undefined]);
   });
+});
+
+test.each([
+  'podkiln_session=x',
+  ' podkiln_session =x; Path=/',
+  '\tpodkiln_session\t=x',
+  '=podkiln_session=x',
+  '= podkiln_session=x',
+])('a pod cannot set %j', (c) => expect(isOurCookie(c)).toBe(true));
+test.each(['a=podkiln_session=x', 'podkiln_session2=x', 'a=1; podkiln_session=x'])('a pod may set %j', (c) =>
+  expect(isOurCookie(c)).toBe(false),
+);
+
+test('a new password ends every session, also a second one of the same browser', async () => {
+  const signIn = async (password: string) => {
+    const res = await s.app.inject({ method: 'POST', url: '/api/auth/login', payload: { password } });
+    return String(res.headers['set-cookie']).split(';')[0] ?? '';
+  };
+  await s.login();
+  const [one, two] = [await signIn(PASSWORD), await signIn(PASSWORD)];
+  const res = await s.app.inject({
+    method: 'POST',
+    url: '/api/auth/password',
+    headers: { cookie: `${one}; ${two}` },
+    payload: { current: PASSWORD, next: 'another good one' },
+  });
+  const fresh = String(res.headers['set-cookie']).split(';')[0] ?? '';
+  const status = async (cookie: string) =>
+    (await s.app.inject({ method: 'GET', url: '/api/admin/host', headers: { cookie } })).statusCode;
+  expect([await status(one), await status(two), await status(fresh)]).toEqual([401, 401, 200]);
 });

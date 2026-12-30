@@ -204,6 +204,7 @@ const freeMB = mb.describe('Memory a new pod can have');
 const usedMB = mb.describe('Memory set aside for it');
 
 export const Host = z.strictObject({
+  version: z.string().describe('Version of Podkiln'),
   sample: Sample.describe('Latest measurement'),
   memory: z
     .strictObject({

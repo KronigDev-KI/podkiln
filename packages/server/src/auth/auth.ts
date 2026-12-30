@@ -1,6 +1,6 @@
 import { timingSafeEqual } from 'node:crypto';
 import { PodkilnError } from '@podkiln/shared';
-import { and, gt, inArray, lt, notInArray } from 'drizzle-orm';
+import { and, gt, inArray, lt } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { admin, sessions } from '../db/schema.ts';
 import { hashToken, randomToken } from '../services/secrets.ts';
@@ -56,15 +56,16 @@ export class AuthService {
     return this.#open();
   }
 
-  /** Changes the password and signs out everywhere else. */
-  async changePassword(current: string, next: string, tokens: string[], client: string): Promise<void> {
+  /** Changes the password, ends all sessions and opens a new one. */
+  async changePassword(current: string, next: string, client: string): Promise<string> {
     this.#attempt(client);
     if (!(await this.#matches(current))) {
       throw new PodkilnError('invalid_credentials', 'Wrong password');
     }
     this.#attempts.delete(client);
     await this.#db.update(admin).set({ passwordHash: await hashPassword(next) });
-    await this.#db.delete(sessions).where(notInArray(sessions.tokenHash, ['', ...tokens].map(hashToken)));
+    await this.#db.delete(sessions);
+    return this.#open();
   }
 
   /** Whether one of the tokens belongs to a session. */

@@ -66,6 +66,7 @@ export const de: Messages = {
     main: 'Hauptnavigation',
   },
   common: {
+    version: (v) => `Podkiln ${v}`,
     search: 'Suchen',
     cancel: 'Abbrechen',
     close: 'Schließen',

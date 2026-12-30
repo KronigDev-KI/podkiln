@@ -67,6 +67,7 @@ export const en = {
     main: 'Main navigation',
   },
   common: {
+    version: (v: string) => `Podkiln ${v}`,
     search: 'Search',
     cancel: 'Cancel',
     close: 'Close',

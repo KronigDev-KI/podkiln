@@ -59,6 +59,13 @@ export function LanguageSwitch() {
   );
 }
 
+/** Below the sidebar, and on phones, which have none, at the end of the settings. */
+export function Version() {
+  const { t } = useI18n();
+  const { data: host } = useHost();
+  return host && <p className="version">{t.common.version(host.version)}</p>;
+}
+
 function Side() {
   const { t, f } = useI18n();
   const [at] = useLocation();
@@ -128,6 +135,7 @@ function Side() {
             <dd>{f.bytes(free === null ? null : free * 1024 ** 2)}</dd>
           </div>
         </dl>
+        <Version />
       </div>
     </aside>
   );

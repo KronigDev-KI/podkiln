@@ -14,7 +14,7 @@ import { asc, eq, isNotNull, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { appPods, apps, models, podModels, pods } from '../db/schema.ts';
 import { needMB } from '../planner/memory.ts';
-import { checkVolumes } from '../runtime/mounts.ts';
+import { checkBeside, checkVolumes } from '../runtime/mounts.ts';
 import type { ResolvedPod } from '../runtime/types.ts';
 import { maskEnv, openEnv, sealEnv } from './env.ts';
 import type { TemplateService } from './templates.ts';
@@ -71,6 +71,9 @@ export class PodService {
   async create(input: PodSpec) {
     const spec = PodSpec.parse(input);
     const template = (await this.#templates.row(spec.templateId)).spec as TemplateSpec;
+    const others = await this.#allVolumes();
+    await checkBeside(template.volumes, others, this.#roots);
+    await checkBeside(others, template.volumes, this.#roots);
     const list = await this.#loadModels(spec.models);
     const stored: Stored = { template, env: sealEnv(spec.env, [], this.#key) };
     const { env: _env, models: _models, appId, ...columns } = spec;
@@ -188,6 +191,8 @@ export class PodService {
     const given = env.filter(
       (e) => e.kind !== 'secret' || e.value !== undefined || !template.env.some((x) => x.name === e.name),
     );
+    const volumes = await checkVolumes(template.volumes, this.#roots);
+    await checkBeside(template.volumes, await this.#allVolumes(), this.#roots);
     const own = new Set(given.map((e) => e.name));
     const merged = openEnv([...template.env.filter((e) => !own.has(e.name)), ...given], this.#key);
     return {
@@ -196,7 +201,7 @@ export class PodService {
       image: template.image,
       ...(template.command && { command: template.command.map((c) => renderText(c, vars)) }),
       env: renderEnv(merged, vars),
-      volumes: await checkVolumes(template.volumes, this.#roots),
+      volumes,
       gpu: template.gpu,
       containerPort: template.ports[0]?.container ?? 80,
       adapter: template.adapter,
@@ -222,6 +227,11 @@ export class PodService {
       template: { env: maskEnv(template.env), modelRoles: template.modelRoles ?? [], memoryMB: template.memoryMB },
       models: (await this.#models(row.id)).map(({ id, role, name }) => ({ id, role, name })),
     };
+  }
+
+  async #allVolumes() {
+    const rows = await this.#db.select({ spec: pods.spec }).from(pods);
+    return rows.flatMap((r) => (r.spec as Stored).template.volumes);
   }
 
   async #stoppedRow(id: string): Promise<Row> {

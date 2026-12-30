@@ -58,14 +58,16 @@ describe('sessions', () => {
     expect((await post('/api/auth/login', { password: PASSWORD })).statusCode).toBe(429);
   });
 
-  test('a new password ends all other sessions', async () => {
+  test('a new password ends all sessions and opens a new one', async () => {
     const cookie = await s.login();
     const other =
       String((await post('/api/auth/login', { password: PASSWORD })).headers['set-cookie']).split(';')[0] ?? '';
     const res = await post('/api/auth/password', { current: PASSWORD, next: 'another good one' }, { cookie });
     expect(res.statusCode).toBe(200);
     expect((await s.app.inject({ url: '/api/admin/pods', headers: { cookie: other } })).statusCode).toBe(401);
-    expect((await s.app.inject({ url: '/api/admin/pods', headers: { cookie } })).statusCode).toBe(200);
+    expect((await s.app.inject({ url: '/api/admin/pods', headers: { cookie } })).statusCode).toBe(401);
+    const fresh = String(res.headers['set-cookie']).split(';')[0] ?? '';
+    expect((await s.app.inject({ url: '/api/admin/pods', headers: { cookie: fresh } })).statusCode).toBe(200);
   });
 
   test('stores neither passwords nor session tokens', async () => {

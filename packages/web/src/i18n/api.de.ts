@@ -94,6 +94,7 @@ export const apiDe: Record<string, string> = {
   'Its own variables': 'Eigene Variablen',
   'Kinds of models a pod may choose': 'Arten von Modellen, die ein Pod wählen darf',
   'Known, but the file is gone': 'Bekannt, aber die Datei fehlt',
+  'Version of Podkiln': 'Version von Podkiln',
   'Latest measurement': 'Letzte Messung',
   'Leave it out for a secret to keep the stored value':
     'Bei einem geheimen Wert weglassen, um den gespeicherten zu behalten',

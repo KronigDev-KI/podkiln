@@ -20,7 +20,7 @@ Ist eine Adresse oder ein Schlüssel in falsche Hände geraten, ersetze die Adre
 - Passwörter und Schlüssel werden nur als Hash gespeichert. Geheime Variablen und das Token von Hugging Face sind verschlüsselt; der Schlüssel dafür steht in `.env`, nicht in der Datenbank.
 - Nach fünf falschen Anmeldungen innerhalb einer Minute lehnt Podkiln weitere Versuche von diesem Gerät eine Zeit lang ab.
 - Pods haben keine eigenen offenen Ports. Podkiln prüft jeden Zugriff.
-- Pods binden nur erlaubte Ordner ein, laufen nie privilegiert und bekommen nie den Docker-Socket. Einen Ordner innerhalb eines anderen, den dasselbe Template ändern darf, lehnt Podkiln ab.
+- Pods binden nur erlaubte Ordner ein, laufen nie privilegiert und bekommen nie den Docker-Socket. Einen Ordner innerhalb eines anderen, den dieser oder ein anderer Pod ändern darf, lehnt Podkiln ab.
 - Beim Import zeigt ein Template sein Image, seine Ordner und Geräte, bevor etwas gespeichert wird.
 
 ## Was es nicht schützen kann

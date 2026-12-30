@@ -99,13 +99,8 @@ export function authRoutes(auth: AuthService, guard: Guard, proxy?: string): Fas
         },
         onRequest: guard.admin,
       },
-      async (req) => {
-        await auth.changePassword(
-          req.body.current,
-          req.body.next,
-          sessionTokens(req.headers.cookie),
-          await client(req),
-        );
+      async (req, reply) => {
+        setCookie(req, reply, await auth.changePassword(req.body.current, req.body.next, await client(req)));
         return { signedIn: true };
       },
     );

@@ -2,6 +2,23 @@
 
 All notable changes to this project are written here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1] - 2026-12-30
+
+### Added
+
+- The version of Podkiln at the bottom of the sidebar, on phones at the end of the settings.
+
+### Fixed
+
+- Large downloads really use eight connections now. In the container image, version 0.3.0 sent all parts over a single one.
+
+### Security
+
+- The internet name of a download source can no longer lead into your own network by changing its address between two connections.
+- Two pods can no longer do together what a single template is not allowed to: change a folder in which another pod has mounted one.
+- Changing the password ends all sessions and gives your browser a new one. Before, every session cookie your browser sent stayed valid.
+- A pod can no longer set the session cookie by writing its name in an unusual way.
+
 ## [0.3.0] - 2026-12-30
 
 ### Added
@@ -60,6 +77,7 @@ First version. Not tested with real AI programs yet.
 - Demo mode without a GPU
 - Optional HTTPS with Caddy
 
+[0.3.1]: https://github.com/KronigDev/podkiln/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/KronigDev/podkiln/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/KronigDev/podkiln/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/KronigDev/podkiln/compare/v0.1.0...v0.2.0

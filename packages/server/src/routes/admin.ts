@@ -10,6 +10,7 @@ import {
 } from '@podkiln/shared';
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
+import pkg from '../../package.json' with { type: 'json' };
 import type { Guard } from '../auth/guard.ts';
 import type { KeyService } from '../auth/keys.ts';
 import type { StartRequest as OpenRequest } from '../coordinator/coordinator.ts';
@@ -659,6 +660,7 @@ export function adminRoutes(kiln: Kiln, keys: KeyService, guard: Guard, ports: P
             return { ...p, busy, idleSec: busy ? 0 : Math.min(kiln.activity.idleSec(p.podId), 1e9) };
           });
           return {
+            version: pkg.version,
             sample: kiln.latest() ?? (await kiln.probe.read()),
             memory: { ...memory, pods: await Promise.all(pods) },
           };

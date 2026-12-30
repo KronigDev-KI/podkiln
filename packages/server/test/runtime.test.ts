@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import Docker from 'dockerode';
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'vitest';
 import { DockerRuntime } from '../src/runtime/docker.ts';
-import { checkMount, checkVolumes } from '../src/runtime/mounts.ts';
+import { checkBeside, checkMount, checkVolumes } from '../src/runtime/mounts.ts';
 import type { ResolvedPod } from '../src/runtime/types.ts';
 
 const docker = new Docker();
@@ -203,6 +203,18 @@ describe('checkMount', () => {
     ]);
     const twice = [volumes(false)[0], { ...volumes(false)[0], container: '/again' }] as ReturnType<typeof volumes>;
     expect(await checkVolumes(twice, roots)).toHaveLength(2);
+  });
+
+  test('refuses a folder inside one that another pod may change', async () => {
+    const roots = [join(dir, 'root')];
+    const at = (host: string, readOnly = false) => [{ host, readOnly }];
+    await expect(checkBeside(at('data/x', true), at('data'), roots)).rejects.toMatchObject({
+      code: 'path_not_allowed',
+    });
+    await checkBeside(at('data/x'), at('data', true), roots);
+    await checkBeside(at('data'), at('data'), roots);
+    await checkBeside(at('data'), at('data/x'), roots);
+    await checkBeside(at('data2'), at('data'), roots);
   });
 
   test('refuses absolute paths elsewhere, also with the same prefix', async () => {

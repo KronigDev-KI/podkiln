@@ -26,7 +26,7 @@ import {
 } from '@podkiln/shared';
 import { checkMount } from '../runtime/mounts.ts';
 import { checkAnswer, inspectDirect, inspectHub, parseHubAddress } from './hub.ts';
-import { fetchSource } from './source.ts';
+import { fetchSource, leadsHome } from './source.ts';
 import { type FetchOptions, type FoundModel, type ModelStore, SPARE_BYTES } from './types.ts';
 
 type Options = {
@@ -44,7 +44,9 @@ type Options = {
 type Gap = { at: number; end: number };
 /** What is known about an unfinished file. Kept next to it, because it has holes while several pieces load. */
 type State = { tag: string; gaps: Gap[] };
-type Look = Pick<FetchOptions, 'signal' | 'token' | 'onBytes'>;
+/** What every connection of a download needs to know. */
+type Access = { token?: string | null; home: boolean };
+type Look = Pick<FetchOptions, 'signal' | 'onBytes'> & Access;
 
 /** Free space is looked at again after this much, for files that do not say how large they are. */
 const LOOK_BYTES = 128 * 1024 ** 2;
@@ -96,10 +98,12 @@ export class DiskStore implements ModelStore {
     for (const path of [part, `${part}.tag`])
       if ((await lstat(path).catch(() => null))?.isFile() === false) await rm(path, { recursive: true });
     // A dropped connection is normal with files this large. Only attempts that get no further than ever before count.
+    // Decided once: a name on the internet must not turn into one of your devices halfway through.
+    const home = await leadsHome(new URL(file.url));
     let best = received(await this.#state(part, file), file.sizeBytes);
     for (let failed = 0; ; ) {
       try {
-        await this.#attempt(part, file, { signal, ...(token && { token }), ...(onBytes && { onBytes }) });
+        await this.#attempt(part, file, { signal, home, ...(token && { token }), ...(onBytes && { onBytes }) });
         break;
       } catch (e) {
         signal.throwIfAborted();
@@ -159,10 +163,11 @@ export class DiskStore implements ModelStore {
     await rename(`${part}.new`, `${part}.tag`);
   }
 
-  async #ask(file: RemoteFile, { at, end }: Gap, tag: string, token: string | null | undefined, signal: AbortSignal) {
+  async #ask(file: RemoteFile, { at, end }: Gap, tag: string, { token, home }: Access, signal: AbortSignal) {
     const own = token && new URL(file.url).origin === new URL(this.#o.hub).origin;
     const res = await fetchSource(file.url, {
       signal,
+      home,
       headers: {
         'accept-encoding': 'identity',
         ...(own && { authorization: `Bearer ${token}` }),
@@ -173,7 +178,7 @@ export class DiskStore implements ModelStore {
     return { res, range: /^bytes (\d+)-\d+\/(\d+)$/.exec(res.headers.get('content-range') ?? '') };
   }
 
-  async #attempt(part: string, file: RemoteFile, { signal, token, onBytes }: Look): Promise<void> {
+  async #attempt(part: string, file: RemoteFile, { signal, onBytes, ...access }: Look): Promise<void> {
     const state = await this.#state(part, file);
     const [first] = state.gaps;
     if (!first) return onBytes?.(received(state, file.sizeBytes));
@@ -188,7 +193,7 @@ export class DiskStore implements ModelStore {
       const piece = Math.min(first.end, first.at + this.#o.pieceBytes);
       const inPieces = (state.tag || file.sha256) && (first.end > piece || state.gaps.length > 1);
       const end = inPieces ? piece : Number.POSITIVE_INFINITY;
-      const { res, range } = await this.#ask(file, { at: first.at, end }, state.tag, token, lead.signal);
+      const { res, range } = await this.#ask(file, { at: first.at, end }, state.tag, access, lead.signal);
       if (res.status === 416) {
         // What is here does not fit the file any more.
         await this.#forget(part);
@@ -253,7 +258,7 @@ export class DiskStore implements ModelStore {
       const leading = async () => {
         await load.fill(load.take() as Gap, res, lead, target, wrote);
         for (let gap = load.take(); gap; gap = load.take())
-          await this.#piece(load, gap, file, token, patience(), target, wrote);
+          await this.#piece(load, gap, file, access, patience(), target, wrote);
       };
       /** Extra connections are a bonus. One the server refuses is given up, and the others do its work. */
       const helping = async () => {
@@ -262,7 +267,7 @@ export class DiskStore implements ModelStore {
           if (!gap) return;
           const before = gap.at;
           try {
-            await this.#piece(load, gap, file, token, patience(), target, wrote);
+            await this.#piece(load, gap, file, access, patience(), target, wrote);
             failed = 0;
           } catch (e) {
             load.giveBack(gap);
@@ -297,13 +302,13 @@ export class DiskStore implements ModelStore {
     load: Load,
     gap: Gap,
     file: RemoteFile,
-    token: string | null | undefined,
+    access: Access,
     patience: Patience,
     out: FileHandle,
     wrote: () => Promise<void>,
   ): Promise<void> {
     try {
-      const { res, range } = await this.#ask(file, gap, load.state.tag, token, patience.signal);
+      const { res, range } = await this.#ask(file, gap, load.state.tag, access, patience.signal);
       checkAnswer(res);
       if (res.status !== 206 || Number(range?.[1]) !== gap.at) {
         void res.body?.cancel().catch(() => {});

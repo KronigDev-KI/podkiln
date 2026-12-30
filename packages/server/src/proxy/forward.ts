@@ -40,7 +40,13 @@ function cleanHeaders(headers: IncomingHttpHeaders): IncomingHttpHeaders {
 const without = (headers: IncomingHttpHeaders, names: string[]) =>
   Object.fromEntries(Object.entries(headers).filter(([k, v]) => v !== undefined && !names.includes(k)));
 
-const isOurCookie = (setCookie: string) => setCookie.trimStart().startsWith(`${SESSION_COOKIE}=`);
+/** Reads the name as browsers do: with spaces around it, and also from `=name=value`, which has none. */
+export const isOurCookie = (setCookie: string) =>
+  setCookie
+    .replace(/;.*/s, '')
+    .replace(/^[\s=]+/, '')
+    .split('=')[0]
+    ?.trim() === SESSION_COOKIE;
 
 /** A pod shares our host name, so it could otherwise overwrite the session cookie. */
 function cleanAnswer(headers: IncomingHttpHeaders): Record<string, string | string[] | undefined> {

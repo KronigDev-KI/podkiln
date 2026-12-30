@@ -301,6 +301,16 @@ kbd {
   justify-content: space-between;
   font-size: 12px;
 }
+.version {
+  color: var(--low);
+  font-size: 12px;
+}
+.host .version {
+  margin-top: 8px;
+}
+main .version {
+  display: none;
+}
 .top {
   display: flex;
   align-items: center;
@@ -2175,6 +2185,11 @@ pre small {
   .ni em,
   .ni:nth-of-type(n + 5):not(.more) {
     display: none;
+  }
+  main .version {
+    display: block;
+    margin-top: 24px;
+    text-align: center;
   }
   .side nav {
     margin: 0;

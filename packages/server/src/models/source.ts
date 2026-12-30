@@ -1,6 +1,8 @@
+import { lookup as resolveName } from 'node:dns';
 import { lookup } from 'node:dns/promises';
-import { BlockList, isIP } from 'node:net';
+import { BlockList, isIP, type LookupFunction } from 'node:net';
 import { PodkilnError } from '@podkiln/shared';
+import { Agent, fetch } from 'undici';
 
 const HOME = new BlockList();
 for (const [net, bits] of [
@@ -19,35 +21,61 @@ HOME.addSubnet('fc00::', 7, 'ipv6');
 HOME.addSubnet('fe80::', 10, 'ipv6');
 
 /** Whether an IP address belongs to this machine or a private network. */
-export const isHome = (ip: string) => HOME.check(ip, isIP(ip) === 6 ? 'ipv6' : 'ipv4');
+export const isHome = (ip: string) => isIP(ip) !== 0 && HOME.check(ip, isIP(ip) === 6 ? 'ipv6' : 'ipv4');
 
-async function leadsHome(url: URL): Promise<boolean> {
+/** Whether an address leads to this machine or a private network right now. */
+export async function leadsHome(url: URL): Promise<boolean> {
   const host = url.hostname.replace(/^\[|\]$/g, '');
   if (isIP(host)) return isHome(host);
   const found = await lookup(host, { all: true }).catch(() => []);
   return found.some((a) => isHome(a.address));
 }
 
-type Init = { headers: Record<string, string>; signal: AbortSignal };
+const intoYourNetwork = () => new PodkilnError('source_unreachable', 'The source sends us into your own network');
+
+/** Looks up names for connections to the internet. A name can lead somewhere else each time, so this is where it counts. */
+export const lookupOutside: LookupFunction = (host, options, done) =>
+  resolveName(host, { ...options, all: true }, (error, found) => {
+    if (error) return done(error, []);
+    if (found.length === 0 || found.some((a) => isHome(a.address))) return done(intoYourNetwork(), []);
+    if (options.all) return done(null, found);
+    done(null, found[0]?.address ?? '', found[0]?.family);
+  });
+
+// Over HTTP/2 all parts of a file would share one connection, and with it one speed limit.
+const ANYWHERE = new Agent({ allowH2: false });
+const OUTSIDE = new Agent({ allowH2: false, connect: { lookup: lookupOutside } });
+
+type Init = {
+  headers: Record<string, string>;
+  signal: AbortSignal;
+  /** Whether the address was in the home network when the download began. Looked up here if missing. */
+  home?: boolean;
+};
 
 /**
  * Loads from an address somebody entered. It may lie in the home network, but a
  * server on the internet must not send us there: it would use Podkiln to reach
  * devices it cannot reach itself.
  */
-export async function fetchSource(address: string, { headers, signal }: Init): Promise<Response> {
+export async function fetchSource(address: string, { headers, signal, home }: Init): Promise<Response> {
   let url = new URL(address);
+  const allowed = home ?? (await leadsHome(url));
+  const dispatcher = allowed ? ANYWHERE : OUTSIDE;
   const sent = { ...headers };
   for (let hop = 0; hop < 10; hop++) {
-    const res = await fetch(url, { headers: sent, signal, redirect: 'manual' });
+    // Names are checked when connecting, plain IP addresses are never looked up.
+    if (!allowed && isHome(url.hostname.replace(/^\[|\]$/g, ''))) throw intoYourNetwork();
+    const res = await fetch(url, { headers: sent, signal, redirect: 'manual', dispatcher }).catch((e) => {
+      throw e.cause instanceof PodkilnError ? e.cause : e;
+    });
     const to = res.headers.get('location');
-    if (![301, 302, 303, 307, 308].includes(res.status) || !to) return res;
+    // The same class as the built-in one, only with types of its own.
+    if (![301, 302, 303, 307, 308].includes(res.status) || !to) return res as unknown as Response;
     void res.body?.cancel().catch(() => {});
     const next = URL.canParse(to, url.href) ? new URL(to, url.href) : null;
     if (!next || !/^https?:$/.test(next.protocol))
       throw new PodkilnError('source_unreachable', 'The source sends us to an address that cannot be used');
-    if ((await leadsHome(next)) && !(await leadsHome(new URL(address))))
-      throw new PodkilnError('source_unreachable', 'The source sends us into your own network');
     if (next.origin !== url.origin) delete sent.authorization;
     url = next;
   }

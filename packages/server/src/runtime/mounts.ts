@@ -31,28 +31,36 @@ export async function checkMount(path: string, roots: string[]): Promise<string>
   throw new PodkilnError('path_not_allowed', `"${path}" is outside the folders pods may use`, { path });
 }
 
+type Volume = { host: string; readOnly: boolean };
+const inWritable = (host: string, inner: string, outer: string) =>
+  new PodkilnError('path_not_allowed', `"${inner}" is inside "${outer}", which a pod may change`, { path: host });
+
+/**
+ * Refuses folders inside ones that other pods may write to. What `checkVolumes`
+ * prevents within a template could otherwise be done with two of them.
+ */
+export async function checkBeside(volumes: Volume[], others: Volume[], roots: string[]): Promise<void> {
+  const at = (v: Volume) => realish(resolve(roots[0] ?? '/', v.host)).catch(() => null);
+  const outer = await Promise.all(others.filter((v) => !v.readOnly).map(at));
+  for (const v of volumes) {
+    const real = await at(v);
+    const found = real !== null && outer.find((o) => o !== null && o !== real && inside(o, real));
+    if (real && found) throw inWritable(v.host, real, found);
+  }
+}
+
 /**
  * Checks all folders of a pod and returns their host paths. A folder inside
  * another one that the pod may write to is refused: a second pod of the same
  * template could swap it for a link while this one starts, and Docker would
  * follow it anywhere on the machine.
  */
-export async function checkVolumes<V extends { host: string; readOnly: boolean }>(
-  volumes: V[],
-  roots: string[],
-): Promise<V[]> {
+export async function checkVolumes<V extends Volume>(volumes: V[], roots: string[]): Promise<V[]> {
   const found = await Promise.all(volumes.map(async (v) => ({ ...v, host: await checkMount(v.host, roots) })));
   const real = await Promise.all(found.map((v) => realish(v.host)));
   found.forEach((inner, i) => {
     const outer = found.find((o, j) => !o.readOnly && real[i] !== real[j] && inside(real[j] ?? '', real[i] ?? ''));
-    if (outer)
-      throw new PodkilnError(
-        'path_not_allowed',
-        `"${inner.host}" is inside "${outer.host}", which the pod may change`,
-        {
-          path: inner.host,
-        },
-      );
+    if (outer) throw inWritable(inner.host, inner.host, outer.host);
   });
   return found;
 }

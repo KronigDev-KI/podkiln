@@ -409,3 +409,12 @@ test('the API can be saved as a file, for one app also with access', async ({ pa
   for (const k of await api(page, 'GET', '/keys'))
     if (k.name === r.file.keyName(app.name)) await api(page, 'DELETE', `/keys/${k.id}`);
 });
+
+test('the version is at the bottom of the sidebar, on phones of the settings', async ({ page, isMobile }) => {
+  const { version } = await api(page, 'GET', '/host');
+  await page.goto('/settings');
+  const shown = page.getByText(`Podkiln ${version}`, { exact: true }).filter({ visible: true });
+  await expect(shown).toHaveCount(1);
+  if (isMobile) await shown.scrollIntoViewIfNeeded();
+  await expect(shown).toBeInViewport();
+});

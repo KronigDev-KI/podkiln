@@ -68,7 +68,7 @@ export type LivePod = {
   busy: boolean;
   idleSec: number;
 };
-export type Host = { sample: Sample; memory: { totalMB: number; freeMB: number; pods: LivePod[] } };
+export type Host = { version: string; sample: Sample; memory: { totalMB: number; freeMB: number; pods: LivePod[] } };
 export type MetricKey = 'gpuUsedMB' | 'memUsedMB' | 'gpuPct' | 'cpuPct' | 'tempC' | 'powerW';
 export type MetricPoint = { at: string } & Record<MetricKey, number | null>;
 export type Range = '1h' | '24h' | '30d';
