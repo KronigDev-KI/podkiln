@@ -95,6 +95,30 @@ export function exportTemplate(name: string, spec: TemplateSpec): TemplateExport
   return { podkiln: 1, name, spec: { ...spec, env } };
 }
 
+export const VolumeInput = z.strictObject({ name: Name });
+export type VolumeInput = z.infer<typeof VolumeInput>;
+
+/** `/data/` and `/data` are the same place. */
+export const mountPath = (path: string) => path.replace(/\/+$/, '');
+/** Not the root of the container, no way back up, and none of the folders the system itself provides. */
+const MOUNT = /^(?!\/(?:proc|sys|dev)(?:\/|$))(?:\/(?!\.{1,2}(?:\/|$))[^/:\0]+)+\/?$/;
+export const PodVolume = z.strictObject({
+  volumeId: z.uuid().describe('Id of the volume'),
+  container: z
+    .string()
+    .max(500)
+    .regex(MOUNT)
+    .describe('Where the volume appears in the container. It replaces a folder of the template at the same place.')
+    .meta({ examples: ['/data'] }),
+  readOnly: z.boolean().default(false).describe('Whether the pod may only read'),
+});
+export type PodVolume = z.infer<typeof PodVolume>;
+export const PodVolumes = z
+  .array(PodVolume)
+  .max(32)
+  .refine((list) => new Set(list.map((v) => mountPath(v.container))).size === list.length, 'paths must be unique')
+  .describe('Volumes the pod uses');
+
 const Protected = z.boolean().describe('Apps can never stop a protected pod');
 const IdleLimit = z.number().int().min(0).max(604_800).describe('Unused for this long, others may take its memory');
 const IdleStop = z
@@ -120,6 +144,7 @@ export const PodSpec = z.strictObject({
     )
     .default([])
     .describe('Models the pod loads'),
+  volumes: PodVolumes.default([]),
   protected: Protected.default(false),
   idleLimitSec: IdleLimit.default(600),
   idleStopSec: IdleStop.default(null),

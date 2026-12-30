@@ -1,7 +1,7 @@
 /** Order and groups of the wiki. Every page is a file in docs/en and docs/de, titles are in the texts. */
 export const WIKI = {
   basics: ['start', 'dashboard'],
-  use: ['templates', 'models', 'pods', 'apps', 'memory', 'settings'],
+  use: ['templates', 'models', 'pods', 'volumes', 'apps', 'memory', 'settings'],
   develop: ['api'],
   run: ['install', 'updates', 'https', 'security', 'troubleshooting'],
 } as const;

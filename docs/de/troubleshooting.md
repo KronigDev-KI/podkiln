@@ -71,6 +71,7 @@ Programme sehen diese Codes, die Oberfläche zeigt ihre Bedeutung.
 | `template_not_found`        | 404    | Das Template dieses Pods wurde gelöscht.                                                                          |
 | `request_not_found`         | 404    | Diese Anfrage gibt es nicht mehr.                                                                                 |
 | `model_not_found`           | 404    | Die Datei dieses Modells gibt es nicht mehr.                                                                      |
+| `volume_not_found`          | 404    | Dieses Volume gibt es nicht mehr.                                                                                 |
 | `download_not_found`        | 404    | Diesen Download gibt es nicht mehr.                                                                               |
 | `already_set_up`            | 409    | Podkiln ist schon eingerichtet. Bitte melde dich an.                                                              |
 | `conflict`                  | 409    | Das hat sich inzwischen geändert, oder der Kurzname ist vergeben.                                                 |
@@ -78,6 +79,8 @@ Programme sehen diese Codes, die Oberfläche zeigt ihre Bedeutung.
 | `pod_running`               | 409    | Stoppe zuerst den Pod.                                                                                            |
 | `model_in_use`              | 409    | Ein Pod benutzt dieses Modell.                                                                                    |
 | `model_exists`              | 409    | Dieses Modell ist schon da oder wird gerade geladen.                                                              |
+| `volume_in_use`             | 409    | Ein Pod benutzt dieses Volume.                                                                                    |
+| `path_taken`                | 409    | Unter diesem Pfad liegen die Modelle. Wähle für das Volume einen anderen.                                         |
 | `disk_full`                 | 409    | Auf der Festplatte ist nicht genug Platz.                                                                         |
 | `no_free_port`              | 409    | Alle Ports für Pods sind vergeben. Lösche einen Pod oder erlaube mehr Ports.                                      |
 | `folder_not_available`      | 409    | Ein Ordner dieses Pods ist auf dem Server nicht verfügbar.                                                        |

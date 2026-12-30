@@ -21,6 +21,7 @@ Ist eine Adresse oder ein Schlüssel in falsche Hände geraten, ersetze die Adre
 - Nach fünf falschen Anmeldungen innerhalb einer Minute lehnt Podkiln weitere Versuche von diesem Gerät eine Zeit lang ab.
 - Pods haben keine eigenen offenen Ports. Podkiln prüft jeden Zugriff.
 - Pods binden nur erlaubte Ordner ein, laufen nie privilegiert und bekommen nie den Docker-Socket. Einen Ordner innerhalb eines anderen, den dieser oder ein anderer Pod ändern darf, lehnt Podkiln ab.
+- Zum Messen und Löschen von Volumes startet Podkiln kurz einen Helfer aus seinem eigenen Image. Er läuft als root, sieht aber nur den Ordner der Volumes und hat kein Netz.
 - Beim Import zeigt ein Template sein Image, seine Ordner und Geräte, bevor etwas gespeichert wird.
 
 ## Was es nicht schützen kann

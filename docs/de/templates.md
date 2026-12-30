@@ -79,7 +79,7 @@ Dieselben Platzhalter gehen auch im Befehl eines Templates. Hat ein Platzhalter 
 
 Ordner auf dem Server gelten relativ zum Datenordner. `models` ist der gemeinsame Modellordner, alles andere wird bei Bedarf angelegt. Pods dürfen nur Ordner unterhalb des Datenordners oder unterhalb von `PODKILN_EXTRA_ROOTS` einbinden, siehe [Installation](install.md#einstellungen-in-env).
 
-Was ein Programm außerhalb seiner Ordner speichert, ist weg, sobald der Pod stoppt.
+Was ein Programm außerhalb seiner Ordner und Volumes speichert, ist weg, sobald der Pod stoppt. Die Ordner eines Templates sind für alle Pods daraus gleich; für die Dateien eines einzelnen Pods nimmst du ein [Volume](volumes.md).
 
 ## Programme
 

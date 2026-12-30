@@ -97,6 +97,12 @@ export class SimulatedRuntime implements Runtime, SimulatedMachine {
     return { cpuPct: sim?.active ? 35 : 1, memMB: sim ? Math.round(this.#usedMB(sim) / 20) : 0 };
   }
 
+  async folderSizes(): Promise<Record<string, number>> {
+    return {};
+  }
+
+  async removeFolder(): Promise<void> {}
+
   onExit(cb: (podId: string, exitCode: number) => void): void {
     this.#exitListeners.push(cb);
   }

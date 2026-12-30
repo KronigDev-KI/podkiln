@@ -31,6 +31,10 @@ export interface Runtime {
   list(): Promise<RunningContainer[]>;
   logs(podId: string, opts: { tail: number; follow: boolean; signal?: AbortSignal }): AsyncIterable<string>;
   stats(podId: string): Promise<{ cpuPct: number; memMB: number }>;
+  /** Bytes in each folder directly below `root`. Pods own their files, so Podkiln itself may not be able to look. */
+  folderSizes(root: string): Promise<Record<string, number>>;
+  /** Removes a folder directly below `root` with everything in it. Nothing happens if it is not there. */
+  removeFolder(root: string, name: string): Promise<void>;
   onExit(cb: (podId: string, exitCode: number) => void): void;
   close(): Promise<void>;
 }

@@ -16,6 +16,7 @@ import { ModelService } from './services/models.ts';
 import { PodService } from './services/pods.ts';
 import { SettingsService } from './services/settings.ts';
 import { TemplateService } from './services/templates.ts';
+import { VolumeService } from './services/volumes.ts';
 import { sendAskWebhook } from './webhook.ts';
 
 export type KilnOptions = {
@@ -41,6 +42,7 @@ export async function createKiln(o: KilnOptions) {
   const audit = new AuditLog(o.db);
   const templates = new TemplateService(o.db, o.secretKey, o.mountRoots);
   const pods = new PodService(o.db, o.secretKey, o.mountRoots, o.podPorts, templates);
+  const volumes = new VolumeService(o.db, o.mountRoots, o.runtime, now);
   const apps = new AppService(o.db, o.secretKey);
   const models = new ModelService({ db: o.db, store: o.store, key: o.secretKey, events });
   const coordinator = new Coordinator({
@@ -102,6 +104,7 @@ export async function createKiln(o: KilnOptions) {
     audit,
     templates,
     pods,
+    volumes,
     apps,
     models,
     coordinator,

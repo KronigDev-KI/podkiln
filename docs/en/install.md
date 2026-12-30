@@ -96,7 +96,7 @@ Open `http://localhost:7070` and enter the setup code from the log.
 
 ## Removing Podkiln
 
-Stop all pods in the dashboard first. The second command deletes the database for good; the data folder with your models stays.
+Stop all pods in the dashboard first. The second command deletes the database for good; the data folder with your models and volumes stays.
 
 ```bash
 docker compose down

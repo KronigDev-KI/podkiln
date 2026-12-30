@@ -49,6 +49,10 @@ Nach einem Neustart des Servers sind alle Pods aus. Die erste Anfrage an die App
 
 Stoppe zuerst den Pod und wähle dann **Bearbeiten**. Der Pod ist eine Kopie seines Templates. Wie du Änderungen von dort übernimmst, steht unter [Ein Template ändern](templates.md#ein-template-ändern).
 
+## Dateien behalten
+
+Was ein Programm in seinem Container speichert, ist weg, sobald der Pod stoppt. Damit es erhalten bleibt, wähle im Formular des Pods ein [Volume](volumes.md) aus.
+
 ## Logs
 
 Der Reiter **Logs** in den Einzelheiten zeigt, was das Programm schreibt. Schlägt ein Start fehl, bleibt das Log bis zum nächsten Start stehen, damit du den Grund nachlesen kannst.
@@ -59,4 +63,4 @@ Hat im Template der erste Port eine Webseite, bekommt der Pod einen eigenen Port
 
 ## Einen Pod löschen
 
-Stoppe ihn und wähle im Menü seiner Einzelheiten **Löschen**. Dateien in seinen Ordnern bleiben auf dem Server.
+Stoppe ihn und wähle im Menü seiner Einzelheiten **Löschen**. Seine Volumes und die Dateien in seinen Ordnern bleiben auf dem Server.

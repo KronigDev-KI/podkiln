@@ -5,6 +5,7 @@ import type {
   ErrorCode,
   ModelRole,
   PodState,
+  PodVolume,
   Policy,
   RequestState,
   TemplateSpec,
@@ -32,7 +33,17 @@ export type Pod = {
   env: MaskedEnvVar[];
   models: { id: string; role: ModelRole; name: string }[];
   /** What the pod took over from its template. */
-  template: { env: MaskedEnvVar[]; modelRoles: ModelRole[]; memoryMB: number };
+  template: { env: MaskedEnvVar[]; modelRoles: ModelRole[]; memoryMB: number; volumes: TemplateSpec['volumes'] };
+  volumes: (PodVolume & { name: string })[];
+};
+export type Volume = {
+  id: string;
+  name: string;
+  /** Below the data folder. */
+  path: string;
+  /** Null if it could not be measured, or not yet. */
+  sizeBytes: number | null;
+  pods: { id: string; name: string }[];
 };
 export type App = {
   id: string;

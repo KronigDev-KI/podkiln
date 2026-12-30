@@ -14,6 +14,7 @@ import { Pods } from './pages/Pods.tsx';
 import { Settings } from './pages/Settings.tsx';
 import { TemplatePage } from './pages/TemplateForm.tsx';
 import { Templates } from './pages/Templates.tsx';
+import { Volumes } from './pages/Volumes.tsx';
 import { Button, ButtonLink, Empty } from './ui/kit.tsx';
 import { Page, Shell } from './ui/Shell.tsx';
 import { AppState } from './ui/state.tsx';
@@ -99,6 +100,7 @@ function Inside({ active }: { active: boolean }) {
             </Route>
             <Route path="/templates/:id">{({ id }) => <TemplatePage id={id} />}</Route>
             <Route path="/models" component={Models} />
+            <Route path="/volumes" component={Volumes} />
             <Route path="/wiki">
               <Wiki />
             </Route>

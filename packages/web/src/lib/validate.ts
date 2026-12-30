@@ -23,10 +23,14 @@ export function validate<T>(schema: Schema<T>, value: unknown, t: Messages): { d
     const i = t.invalid;
     let text = i.generic;
     if (path.includes('env')) text = i.env;
+    // The list itself is wrong only when two volumes want the same place.
+    else if (field === 'volumes') text = i.mountTwice;
     else if (input === '' || input === null || input === undefined) text = i.required;
     else if (field === 'image') text = i.image;
     else if (field === 'slug') text = i.slug;
     else if (field === 'webhookUrl') text = i.url;
+    // Pods and templates have other rules for the same name.
+    else if (path[0] === 'volumes' && field === 'container') text = i.mount;
     else if (field === 'healthPath' || (field === 'container' && typeof input === 'string')) text = i.path;
     errors[path.includes('env') ? 'env' : path.join('.')] ??= text;
   }

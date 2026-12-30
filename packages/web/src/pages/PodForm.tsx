@@ -1,18 +1,20 @@
-import { type ModelRole, PodSpec } from '@podkiln/shared';
+import { type ModelRole, mountPath, PodSpec } from '@podkiln/shared';
 import { useQueryClient } from '@tanstack/react-query';
+import { Plus, X } from 'lucide-react';
 import { useState } from 'react';
 import { useLocation, useSearchParams } from 'wouter';
 import { useI18n } from '../i18n/index.tsx';
 import { api } from '../lib/api.ts';
-import { refresh, together, useApps, useModels, usePods, useTemplates } from '../lib/data.ts';
-import type { App, Model, Pod, Template } from '../lib/types.ts';
+import { refresh, together, useApps, useModels, usePods, useTemplates, useVolumes } from '../lib/data.ts';
+import type { App, Model, Pod, Template, Volume } from '../lib/types.ts';
 import { type Errors, validate } from '../lib/validate.ts';
 import { EnvEditor, envProblems, envRow, toEnv } from '../ui/EnvEditor.tsx';
 import { Form, Section, showFirstError } from '../ui/Form.tsx';
-import { Button, ButtonLink, Empty, Field, Loaded, NumberInput, Select, Toggle } from '../ui/kit.tsx';
+import { Button, ButtonLink, Empty, Field, IconButton, Loaded, NumberInput, Select, Toggle } from '../ui/kit.tsx';
 import { Page } from '../ui/Shell.tsx';
 import { useAppState } from '../ui/state.tsx';
 import { useToast } from '../ui/toast.tsx';
+import { VolumeDialog } from '../ui/VolumeDialog.tsx';
 
 export function PodPage({ id }: { id?: string }) {
   const { t } = useI18n();
@@ -20,10 +22,11 @@ export function PodPage({ id }: { id?: string }) {
   const templates = useTemplates();
   const models = useModels();
   const apps = useApps();
+  const volumes = useVolumes();
   const [search] = useSearchParams();
   const app = id ? undefined : apps.data?.find((a) => a.id === search.get('app'));
   const pod = pods.data?.find((p) => p.id === id);
-  const query = together(pods, templates, models, apps);
+  const query = together(pods, templates, models, apps, volumes);
   return (
     <Page title={id ? t.pods.edit : t.pods.new}>
       <Loaded query={query}>
@@ -38,7 +41,14 @@ export function PodPage({ id }: { id?: string }) {
             </ButtonLink>
           </Empty>
         ) : (
-          <PodForm key={id} pod={pod} app={app} templates={templates.data ?? []} library={models.data?.models ?? []} />
+          <PodForm
+            key={id}
+            pod={pod}
+            app={app}
+            templates={templates.data ?? []}
+            library={models.data?.models ?? []}
+            volumes={volumes.data ?? []}
+          />
         )}
       </Loaded>
     </Page>
@@ -60,12 +70,14 @@ function PodForm({
   app,
   templates,
   library,
+  volumes,
 }: {
   pod: Pod | undefined;
   /** The new pod is for this app. */
   app: App | undefined;
   templates: Template[];
   library: Model[];
+  volumes: Volume[];
 }) {
   const { t, f } = useI18n();
   const client = useQueryClient();
@@ -78,6 +90,11 @@ function PodForm({
   const [env, setEnv] = useState(() => (pod?.env ?? []).map((e) => envRow(e)));
   const [configChanged, setConfigChanged] = useState(false);
   const [models, setModels] = useState(() => (pod?.models ?? []).map((m) => ({ modelId: m.id, role: m.role })));
+  const [mounts, setMounts] = useState(() =>
+    (pod?.volumes ?? []).map(({ name: _, ...v }) => ({ ...v, key: crypto.randomUUID() })),
+  );
+  const [mountsChanged, setMountsChanged] = useState(false);
+  const [creating, setCreating] = useState(false);
   const [manual, setManual] = useState(pod ? pod.manualMB !== null : false);
   const template = templates.find((x) => x.id === templateId);
   // An existing pod runs with its own copy of the template.
@@ -98,6 +115,22 @@ function PodForm({
   const estimate = (base?.memoryMB ?? 0) + Math.ceil((files * 1.08) / 1024 ** 2);
   const inherited = base?.env.filter((e) => !env.some((own) => own.name === e.name)) ?? [];
 
+  const taken = new Set(mounts.map((v) => mountPath(v.container)));
+  const folders = base?.volumes.filter((v) => !taken.has(mountPath(v.container))) ?? [];
+  const wanted = mounts.map(({ key: _, ...v }) => v);
+  const change = (next: typeof mounts) => {
+    setMounts(next);
+    setMountsChanged(true);
+  };
+  const add = (volumeId: string) => {
+    // A folder of the template is what a volume most often takes over.
+    const container = folders.find((v) => !v.readOnly && v.host !== 'models')?.container ?? '/data';
+    change([
+      ...mounts,
+      { key: crypto.randomUUID(), volumeId, container: taken.has(container) ? '' : container, readOnly: false },
+    ]);
+  };
+
   const save = async () => {
     const patch = {
       name,
@@ -108,7 +141,7 @@ function PodForm({
     };
     // The template of an existing pod may be gone; it is not sent then.
     const known = templateId || '00000000-0000-4000-8000-000000000000';
-    const checked = validate(PodSpec, { ...patch, templateId: known, env: toEnv(env), models }, t);
+    const checked = validate(PodSpec, { ...patch, templateId: known, env: toEnv(env), models, volumes: wanted }, t);
     const moved = Object.keys(envProblems(env, t)).length > 0 && { env: t.invalid.env };
     if ('errors' in checked || moved) {
       setErrors({ ...('errors' in checked && checked.errors), ...moved });
@@ -118,6 +151,7 @@ function PodForm({
     setBusy(true);
     try {
       if (pod) {
+        if (mountsChanged) await api.put(`/admin/pods/${pod.id}/volumes`, { volumes: wanted });
         if (configChanged) await api.put(`/admin/pods/${pod.id}/config`, { env: toEnv(env), models });
         await api.patch(`/admin/pods/${pod.id}`, { ...patch, name: checked.data.name });
         toast.info(t.common.saved);
@@ -126,7 +160,7 @@ function PodForm({
         const made = await api.post<Pod>('/admin/pods', { ...checked.data, ...(app && { appId: app.id }) });
         if (!app) select(made.id);
       }
-      await refresh(client, ['pods', 'host', 'apps', 'audit', 'models']);
+      await refresh(client, ['pods', 'host', 'apps', 'audit', 'models', 'volumes']);
       navigate(app ? '/apps' : '/pods');
     } catch (e) {
       toast.error(e);
@@ -194,6 +228,91 @@ function PodForm({
           {library.length === 0 && <p className="empty">{t.podForm.noModels}</p>}
         </Section>
       )}
+      <Section title={t.nav.volumes} lead={running ? t.pods.stopFirst : t.podForm.volumesLead}>
+        {mounts.map((r, i) => {
+          const set = (patch: Partial<typeof r>) =>
+            change(mounts.map((x) => (x.key === r.key ? { ...x, ...patch } : x)));
+          return (
+            <div className="vol" key={r.key}>
+              <Field label={t.podForm.volume} error={errors[`volumes.${i}.volumeId`]}>
+                {(p) => (
+                  <Select
+                    {...p}
+                    disabled={running}
+                    options={Object.fromEntries(volumes.map((v) => [v.id, v.name]))}
+                    value={r.volumeId}
+                    onChange={(e) => set({ volumeId: e.target.value })}
+                  />
+                )}
+              </Field>
+              <Field label={t.templateForm.container} error={errors[`volumes.${i}.container`]}>
+                {(p) => (
+                  <input
+                    {...p}
+                    type="text"
+                    className="mono"
+                    placeholder="/data"
+                    disabled={running}
+                    value={r.container}
+                    spellCheck={false}
+                    onChange={(e) => set({ container: e.target.value })}
+                  />
+                )}
+              </Field>
+              <label className="inline">
+                <input
+                  type="checkbox"
+                  disabled={running}
+                  checked={r.readOnly}
+                  onChange={(e) => set({ readOnly: e.target.checked })}
+                />
+                {t.templateForm.readOnly}
+              </label>
+              <IconButton
+                icon={X}
+                disabled={running}
+                label={`${t.common.remove} ${volumes.find((v) => v.id === r.volumeId)?.name ?? ''}`}
+                onClick={() => change(mounts.filter((x) => x.key !== r.key))}
+              />
+            </div>
+          );
+        })}
+        {errors.volumes && (
+          <p className="bad" role="alert">
+            {errors.volumes}
+          </p>
+        )}
+        <div className="row">
+          {volumes.length > 0 && (
+            <Button
+              small
+              icon={Plus}
+              disabled={running}
+              onClick={() =>
+                add(volumes.find((v) => !mounts.some((m) => m.volumeId === v.id))?.id ?? volumes[0]?.id ?? '')
+              }
+            >
+              {t.podForm.addVolume}
+            </Button>
+          )}
+          <Button small icon={Plus} disabled={running} onClick={() => setCreating(true)}>
+            {t.volumes.new}
+          </Button>
+        </div>
+        {folders.length > 0 && (
+          <div className="inherited">
+            <h3>{t.podForm.fromTemplate}</h3>
+            {folders.map((v) => (
+              <div key={v.container}>
+                <code>{v.host}</code>
+                <code>{v.container}</code>
+                <span>{v.readOnly ? t.templateForm.readOnly : ''}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        {creating && <VolumeDialog onDone={(v) => add(v.id)} onClose={() => setCreating(false)} />}
+      </Section>
       <Section title={t.podForm.env} lead={running ? t.pods.stopFirst : t.podForm.envLead}>
         <EnvEditor
           rows={env}

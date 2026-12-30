@@ -96,7 +96,7 @@ docker compose -f compose.demo.yml up --build
 
 ## Podkiln entfernen
 
-Stoppe zuerst alle Pods in der Oberfläche. Der zweite Befehl löscht die Datenbank endgültig; der Datenordner mit deinen Modellen bleibt.
+Stoppe zuerst alle Pods in der Oberfläche. Der zweite Befehl löscht die Datenbank endgültig; der Datenordner mit deinen Modellen und Volumes bleibt.
 
 ```bash
 docker compose down

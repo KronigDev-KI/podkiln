@@ -71,6 +71,7 @@ Programs see these codes, the dashboard shows their meaning.
 | `template_not_found`        | 404    | The template of this pod was deleted.                                                        |
 | `request_not_found`         | 404    | This request no longer exists.                                                               |
 | `model_not_found`           | 404    | The file of this model no longer exists.                                                     |
+| `volume_not_found`          | 404    | This volume no longer exists.                                                                |
 | `download_not_found`        | 404    | This download no longer exists.                                                              |
 | `already_set_up`            | 409    | Podkiln is already set up. Please sign in.                                                   |
 | `conflict`                  | 409    | This changed in the meantime, or the short name is taken.                                    |
@@ -78,6 +79,8 @@ Programs see these codes, the dashboard shows their meaning.
 | `pod_running`               | 409    | Stop the pod first.                                                                          |
 | `model_in_use`              | 409    | A pod uses this model.                                                                       |
 | `model_exists`              | 409    | This model is already here or being downloaded.                                              |
+| `volume_in_use`             | 409    | A pod uses this volume.                                                                      |
+| `path_taken`                | 409    | The models are at this path. Choose another one for the volume.                              |
 | `disk_full`                 | 409    | There is not enough free disk space.                                                         |
 | `no_free_port`              | 409    | Every pod port is taken. Delete a pod or allow more ports.                                   |
 | `folder_not_available`      | 409    | A folder of this pod is not available on the server.                                         |

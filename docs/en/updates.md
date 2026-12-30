@@ -60,7 +60,7 @@ With a runner from GitHub on your server, Podkiln updates itself after every pus
 
 ## Backups
 
-You need three things: the database, `.env` and the data folder. Without `PODKILN_SECRET_KEY` from `.env`, stored secrets cannot be read again.
+You need three things: the database, `.env` and the data folder, which also holds your [volumes](volumes.md). Without `PODKILN_SECRET_KEY` from `.env`, stored secrets cannot be read again.
 
 ```bash
 docker compose exec -T db pg_dump -U podkiln podkiln > podkiln.sql

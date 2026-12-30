@@ -46,6 +46,35 @@ describe('templates', () => {
   });
 });
 
+describe('volumes', () => {
+  test('create, use, rename and delete', async () => {
+    const made = await s.admin('POST', '/volumes', { name: 'Chat' });
+    expect(made).toMatchObject({ status: 201, body: { name: 'Chat', sizeBytes: 0, pods: [] } });
+    const { id } = made.body;
+    expect((await s.admin('GET', `/volumes/${id}`)).body.path).toBe(made.body.path);
+    expect((await s.admin('PUT', `/volumes/${id}`, { name: 'Talk' })).body.name).toBe('Talk');
+
+    const template = (await s.admin('POST', '/templates', { name: 'Tool', spec: spec() })).body;
+    const use = (container: string) => [{ volumeId: id, container }];
+    const pod = await s.admin('POST', '/pods', { name: 'a', templateId: template.id, volumes: use('/data') });
+    expect(pod.body.volumes).toEqual([{ volumeId: id, name: 'Talk', container: '/data', readOnly: false }]);
+    const at = `/pods/${pod.body.id}/volumes`;
+    expect((await s.admin('PUT', at, { volumes: use('/srv/files') })).body.volumes[0].container).toBe('/srv/files');
+    for (const bad of ['', 'data', '/', '//', '/a/../b', '/a/..', '/proc', '/proc/1', '/dev/', '/a:b'])
+      expect((await s.admin('PUT', at, { volumes: use(bad) })).status, bad).toBe(400);
+    for (const fine of ['/device', '/a/..b', '/.config'])
+      expect((await s.admin('PUT', at, { volumes: use(fine) })).status, fine).toBe(200);
+    expect((await s.admin('PUT', at, { volumes: [...use('/a'), ...use('/a/')] })).status).toBe(400);
+    expect((await s.admin('GET', '/volumes')).body).toMatchObject([{ id, pods: [{ name: 'a' }] }]);
+
+    const refused = await s.admin('DELETE', `/volumes/${id}`);
+    expect([refused.status, refused.body.error.code]).toEqual([409, 'volume_in_use']);
+    expect((await s.admin('PUT', at, { volumes: [] })).status).toBe(200);
+    expect((await s.admin('DELETE', `/volumes/${id}`)).status).toBe(204);
+    expect((await s.admin('GET', `/volumes/${id}`)).body.error.code).toBe('volume_not_found');
+  });
+});
+
 describe('pods', () => {
   const settled = async (id: string, state: string) =>
     expect.poll(async () => (await s.k.pods.get(id)).state).toBe(state);

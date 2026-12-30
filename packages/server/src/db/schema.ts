@@ -122,6 +122,30 @@ export const podModels = pgTable(
   (t) => [primaryKey({ columns: [t.podId, t.role, t.modelId] })],
 );
 
+/** Named folders below `volumes` in the data folder. */
+export const volumes = pgTable('volumes', {
+  id: uuid().primaryKey().defaultRandom(),
+  name: text().notNull(),
+  folder: text().notNull().unique(),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+export const podVolumes = pgTable(
+  'pod_volumes',
+  {
+    podId: uuid('pod_id')
+      .notNull()
+      .references(() => pods.id, { onDelete: 'cascade' }),
+    volumeId: uuid('volume_id')
+      .notNull()
+      .references(() => volumes.id, { onDelete: 'restrict' }),
+    container: text().notNull(),
+    readOnly: boolean('read_only').notNull().default(false),
+  },
+  (t) => [primaryKey({ columns: [t.podId, t.container] })],
+);
+
 export const apps = pgTable('apps', {
   id: uuid().primaryKey().defaultRandom(),
   slug: text().notNull().unique(),

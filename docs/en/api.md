@@ -26,7 +26,7 @@ For web pages such as ComfyUI. Each pod with a web page has its own port. It acc
 
 ## 3. The control API
 
-For programs that choose the model themselves. Create a key under **Settings → API keys**. A key for one app sees only this app; the pods of others appear as occupied memory without a name. A key for everything may also manage templates, pods and models.
+For programs that choose the model themselves. Create a key under **Settings → API keys**. A key for one app sees only this app; the pods of others appear as occupied memory without a name. A key for everything may also manage templates, pods, volumes and models.
 
 ```bash
 export PODKILN=http://<machine>:7070/api/v1

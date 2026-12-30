@@ -119,11 +119,96 @@ describe('templates, pods and apps', () => {
     await k.pods.remove(inner.id);
   });
 
+  test('volumes belong to pods, stay when they go and take the place of template folders', async () => {
+    const t = await k.templates.create({
+      name: 'V',
+      spec: spec({
+        env: [],
+        volumes: [
+          { host: 'models', container: '/m', readOnly: true },
+          { host: 'tool', container: '/data/', readOnly: false },
+        ],
+      }),
+    });
+    const [chat, extra] = [await k.volumes.create({ name: 'Chat Ü 1' }), await k.volumes.create({ name: '../..' })];
+    expect(chat.path).toMatch(/^volumes\/chat-u-1-[0-9a-f]{8}$/);
+    expect(extra.path).toMatch(/^volumes\/volume-[0-9a-f]{8}$/);
+    const pod = await k.pods.create({
+      name: 'P',
+      templateId: t.id,
+      volumes: [{ volumeId: chat.id, container: '/data' }],
+    } as never);
+    expect(pod.volumes).toEqual([{ volumeId: chat.id, name: 'Chat Ü 1', container: '/data', readOnly: false }]);
+    const hosts = async (id: string) =>
+      (await k.pods.resolve(id)).volumes.map((v) => [v.host.split(/[\\/]/).at(-1), v.container]);
+    const folder = (v: { path: string }) => v.path.split('/').at(-1);
+    expect(await hosts(pod.id)).toEqual([
+      ['models', '/m'],
+      [folder(chat), '/data'],
+    ]);
+
+    // Two pods may share one; another setting and a new name leave it alone.
+    const second = await k.pods.create({
+      name: 'Q',
+      templateId: t.id,
+      volumes: [{ volumeId: chat.id, container: '/chat', readOnly: true }],
+    } as never);
+    await k.pods.configure(pod.id, { env: [], models: [] } as never);
+    await k.pods.updateFromTemplate(pod.id);
+    await k.volumes.rename(chat.id, { name: 'Talk' });
+    expect(await hosts(pod.id)).toContainEqual([folder(chat), '/data']);
+    expect(await k.volumes.get(chat.id)).toMatchObject({
+      name: 'Talk',
+      path: chat.path,
+      sizeBytes: 0,
+      pods: [
+        { id: pod.id, name: 'P' },
+        { id: second.id, name: 'Q' },
+      ],
+    });
+    await expect(k.volumes.remove(chat.id)).rejects.toMatchObject({ code: 'volume_in_use' });
+
+    const set = (volumeId: string, container: string) =>
+      k.pods.setVolumes(pod.id, [{ volumeId, container, readOnly: false }]);
+    await expect(set(extra.id, '/m/')).rejects.toMatchObject({ code: 'path_taken' });
+    await expect(set(crypto.randomUUID(), '/x')).rejects.toMatchObject({ code: 'volume_not_found' });
+    expect((await set(extra.id, '/x/')).volumes).toMatchObject([{ name: '../..', container: '/x' }]);
+    expect(await hosts(pod.id)).toEqual([
+      ['models', '/m'],
+      ['tool', '/data/'],
+      [folder(extra), '/x'],
+    ]);
+
+    await k.pods.remove(second.id);
+    await k.volumes.remove(chat.id);
+    await k.pods.remove(pod.id);
+    expect((await k.volumes.list()).map((v) => v.id)).toEqual([extra.id]);
+    await k.volumes.remove(extra.id);
+    await expect(k.volumes.remove(extra.id)).rejects.toMatchObject({ code: 'volume_not_found' });
+  });
+
+  test('a volume that cannot be removed stays in the list, and one that cannot be measured has no size', async () => {
+    const v = await k.volumes.create({ name: 'Stuck' });
+    const real = [k.sim.removeFolder, k.sim.folderSizes] as const;
+    k.sim.removeFolder = () => Promise.reject(new Error('disk is gone'));
+    k.sim.folderSizes = () => Promise.reject(new Error('disk is gone'));
+    try {
+      await expect(k.volumes.remove(v.id)).rejects.toThrow('disk is gone');
+      await k.pass(31);
+      expect(await k.volumes.list()).toMatchObject([{ id: v.id, sizeBytes: null }]);
+    } finally {
+      [k.sim.removeFolder, k.sim.folderSizes] = real;
+    }
+    await k.volumes.remove(v.id);
+    expect(await k.volumes.list()).toEqual([]);
+  });
+
   test('a running pod can be neither changed nor deleted', async () => {
     const id = await k.pod('run', 1000);
     await k.ready(id);
     await expect(k.pods.remove(id)).rejects.toMatchObject({ code: 'pod_running' });
     await expect(k.pods.updateFromTemplate(id)).rejects.toMatchObject({ code: 'pod_running' });
+    await expect(k.pods.setVolumes(id, [])).rejects.toMatchObject({ code: 'pod_running' });
     await k.coordinator.stopPod(id, 'test');
     await k.pods.remove(id);
   });

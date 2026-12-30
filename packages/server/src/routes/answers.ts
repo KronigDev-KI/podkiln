@@ -7,9 +7,11 @@ import {
   ModelRole,
   type PodkilnEvent,
   PodState,
+  PodVolume,
   Policy,
   RemoteFile,
   TemplateSpec,
+  VolumeSpec,
 } from '@podkiln/shared';
 import { z } from 'zod';
 
@@ -74,11 +76,23 @@ export const Pod = z.strictObject({
       env: z.array(MaskedEnvVar).describe('Variables of the program'),
       modelRoles: z.array(ModelRole).describe('Kinds of models a pod may choose'),
       memoryMB: mb.describe('Memory needed on top of the models'),
+      volumes: z.array(VolumeSpec).describe('Folders of the server the pod may use'),
     })
     .describe('What it took over from its template'),
   models: z
     .array(z.strictObject({ id, role: ModelRole.describe('What the model is used for'), name }))
     .describe('Models the pod loads'),
+  volumes: z.array(PodVolume.extend({ name })).describe('Volumes the pod uses'),
+});
+
+export const Volume = z.strictObject({
+  id,
+  name,
+  path: z.string().describe('Folder below the data folder of the server'),
+  sizeBytes: z.number().int().nullable().describe('Size of its files; null if it could not be measured'),
+  pods: z.array(z.strictObject({ id, name })).describe('Pods that use it'),
+  createdAt,
+  updatedAt,
 });
 
 export const PodStats = z.strictObject({

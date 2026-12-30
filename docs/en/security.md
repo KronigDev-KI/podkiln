@@ -21,6 +21,7 @@ If an address or key got into the wrong hands, replace the address at the app or
 - After five failed sign-ins within a minute, Podkiln refuses further attempts from this device for a while.
 - Pods have no open ports of their own. Podkiln checks every access.
 - Pods mount only allowed folders, are never privileged and never receive the Docker socket. A folder inside another one that this or another pod may change is refused.
+- To measure and delete volumes, Podkiln briefly starts a helper from its own image. It runs as root, but sees only the folder of the volumes and has no network.
 - Importing a template shows its image, folders and devices before anything is saved.
 
 ## What it cannot protect

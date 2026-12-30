@@ -60,7 +60,7 @@ Mit einem Runner von GitHub auf deinem Server aktualisiert sich Podkiln nach jed
 
 ## Sicherungen
 
-Du brauchst drei Dinge: die Datenbank, `.env` und den Datenordner. Ohne `PODKILN_SECRET_KEY` aus `.env` lassen sich gespeicherte Geheimnisse nicht mehr lesen.
+Du brauchst drei Dinge: die Datenbank, `.env` und den Datenordner, in dem auch deine [Volumes](volumes.md) liegen. Ohne `PODKILN_SECRET_KEY` aus `.env` lassen sich gespeicherte Geheimnisse nicht mehr lesen.
 
 ```bash
 docker compose exec -T db pg_dump -U podkiln podkiln > podkiln.sql

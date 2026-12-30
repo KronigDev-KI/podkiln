@@ -32,6 +32,7 @@ const PAGES = [
   '/templates',
   '/templates/new',
   '/models',
+  '/volumes',
   '/settings',
   '/reference',
   '/reference/postV1AppsSlugActivate',
@@ -167,6 +168,51 @@ test('a template becomes a pod, and a stored secret survives saving', async ({ p
   expect(JSON.stringify(saved)).toContain('API_TOKEN');
   expect(JSON.stringify(saved)).not.toContain('hidden-value');
   await api(page, 'DELETE', `/pods/${id}`);
+});
+
+test('a volume is made in the form of a pod, listed, renamed and deleted', async ({ page, t }, info) => {
+  const [name, volume] = [`Keeps in ${info.project.name}`, `Files ${info.project.name}`];
+  await page.goto('/pods/new');
+  await page.getByLabel(t.common.name, { exact: true }).first().fill(name);
+  await page.getByRole('button', { name: t.volumes.new }).click();
+  const dialog = page.getByRole('dialog', { name: t.volumes.new });
+  await dialog.getByRole('button', { name: t.common.create }).click();
+  await expect(dialog.getByText(t.invalid.required)).toBeVisible();
+  await dialog.getByLabel(t.common.name).fill(volume);
+  await dialog.getByRole('button', { name: t.common.create }).click();
+  await expect(dialog).toBeHidden();
+
+  const path = page.getByLabel(t.templateForm.container);
+  await expect(path).toHaveValue('/data');
+  await path.fill('/proc');
+  await page.getByRole('button', { name: t.common.create, exact: true }).click();
+  await expect(page.getByText(t.invalid.mount)).toBeVisible();
+  await path.fill('/keep');
+  await page.getByRole('button', { name: t.common.create, exact: true }).click();
+  await row(page, name).getByRole('button', { name }).first().click();
+  await expect(page.getByRole('complementary', { name })).toContainText('/keep');
+
+  await page.goto('/volumes');
+  const entry = page.getByRole('listitem').filter({ hasText: volume });
+  await expect(entry).toContainText(t.volumes.usedBy(name));
+  await entry.getByRole('button', { name: t.common.delete }).click();
+  await expect(page.getByText(t.volumes.inUse(name)).first()).toBeVisible();
+  await entry.getByRole('button', { name: t.volumes.rename }).click();
+  const rename = page.getByRole('dialog', { name: t.volumes.rename });
+  await rename.getByLabel(t.common.name).fill(`${volume} 2`);
+  await rename.getByRole('button', { name: t.common.save }).click();
+  await expect(entry).toContainText(`${volume} 2`);
+
+  const { id } = (await pods(page)).find((p) => p.name === name) ?? { id: '' };
+  await page.goto(`/pods/${id}`);
+  await page.getByRole('button', { name: `${t.common.remove} ${volume} 2` }).click();
+  await page.getByRole('button', { name: t.common.save, exact: true }).click();
+  await expect(row(page, name)).toBeVisible();
+  await api(page, 'DELETE', `/pods/${id}`);
+  await page.goto('/volumes');
+  await entry.getByRole('button', { name: t.common.delete }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: t.common.delete }).click();
+  await expect(entry).toHaveCount(0);
 });
 
 test('the server going away is said, and coming back is noticed', async ({ page, t }, info) => {

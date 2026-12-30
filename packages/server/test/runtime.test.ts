@@ -163,6 +163,46 @@ describe('DockerRuntime', () => {
   });
 });
 
+describe('files of volumes', () => {
+  test('are measured and removed, whoever owns them, and nothing else is', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'podkiln-volumes-'));
+    const own = new DockerRuntime({ docker, network, gpuGroups: [], helperImage: IMAGE });
+    try {
+      expect(await own.folderSizes(root)).toEqual({});
+      await Promise.all(['one', 'two'].map((name) => mkdir(join(root, name))));
+      const write =
+        "const fs=require('fs');fs.mkdirSync('/v/in',{mode:0o700});fs.writeFileSync('/v/in/f',Buffer.alloc(3e6),{mode:0o600})";
+      const pod = makePod({
+        command: ['node', '-e', write],
+        volumes: [{ host: join(root, 'one'), container: '/v', readOnly: false }],
+      });
+      const done = new Promise<number>((r) => runtime.onExit((id, code) => id === pod.id && r(code)));
+      await runtime.start(pod);
+      expect(await done).toBe(0);
+
+      const sizes = await own.folderSizes(root);
+      expect(Object.keys(sizes).sort()).toEqual(['one', 'two']);
+      expect(sizes.one).toBeGreaterThan(2_900_000);
+      expect(sizes.two).toBeLessThan(100_000);
+      await own.removeFolder(root, 'one');
+      await own.removeFolder(root, 'one');
+      expect(Object.keys(await own.folderSizes(root))).toEqual(['two']);
+      for (const name of ['..', '', 'two/..', '-rf', 'a b'])
+        await expect(own.removeFolder(root, name)).rejects.toThrow();
+      expect(Object.keys(await own.folderSizes(root))).toEqual(['two']);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test('a helper that fails says why and leaves nothing behind', async () => {
+    const own = new DockerRuntime({ docker, network, gpuGroups: [], helperImage: 'podkiln-no-such-image:1' });
+    const root = await mkdtemp(join(tmpdir(), 'podkiln-volumes-'));
+    await expect(own.folderSizes(root)).rejects.toThrow(/no such image/i);
+    await rm(root, { recursive: true, force: true });
+  });
+});
+
 describe('checkMount', () => {
   let dir: string;
   beforeAll(async () => {

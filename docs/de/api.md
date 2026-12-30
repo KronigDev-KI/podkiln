@@ -26,7 +26,7 @@ Für Webseiten wie die von ComfyUI. Jeder Pod mit Webseite hat einen eigenen Por
 
 ## 3. Die Steuer-API
 
-Für Programme, die das Modell selbst auswählen. Leg unter **Einstellungen → API-Schlüssel** einen Schlüssel an. Ein Schlüssel für eine App sieht nur diese App; die Pods der anderen erscheinen als belegter Speicher ohne Namen. Ein Schlüssel für alles darf auch Templates, Pods und Modelle verwalten.
+Für Programme, die das Modell selbst auswählen. Leg unter **Einstellungen → API-Schlüssel** einen Schlüssel an. Ein Schlüssel für eine App sieht nur diese App; die Pods der anderen erscheinen als belegter Speicher ohne Namen. Ein Schlüssel für alles darf auch Templates, Pods, Volumes und Modelle verwalten.
 
 ```bash
 export PODKILN=http://<Rechner>:7070/api/v1

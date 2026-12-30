@@ -1,4 +1,5 @@
 import { mkdir } from 'node:fs/promises';
+import { hostname as ownName } from 'node:os';
 import type { Readable } from 'node:stream';
 import { PodkilnError } from '@podkiln/shared';
 import Docker from 'dockerode';
@@ -7,6 +8,8 @@ import type { ResolvedPod, RunningContainer, Runtime } from './types.ts';
 const LABEL = 'io.podkiln.pod';
 /** Unpacking a large layer can be quiet for minutes. */
 const PULL_SILENCE_MS = 15 * 60_000;
+/** A volume with very many files takes a while. */
+const HELP_MS = 5 * 60_000;
 const PORT_LABEL = 'io.podkiln.port';
 
 const DEVICES: Record<ResolvedPod['gpu'], string[]> = {
@@ -19,6 +22,8 @@ const DEVICES: Record<ResolvedPod['gpu'], string[]> = {
 export type DockerRuntimeOptions = {
   docker?: Docker;
   network: string;
+  /** Image with a shell for work on files that belong to pods. Podkiln uses its own. */
+  helperImage?: string;
   /** Host ids of the groups that own the GPU devices (video, render). */
   gpuGroups: string[];
   /** How long Docker may take to answer a simple question. */
@@ -33,15 +38,17 @@ export class DockerRuntime implements Runtime {
   readonly #network: string;
   readonly #gpuGroups: string[];
   readonly #limitMs: number;
+  #helperImage: string | undefined;
   readonly #removing = new Set<string>();
   readonly #exitListeners: ((podId: string, exitCode: number) => void)[] = [];
   #events: Readable | null = null;
   #closed = false;
 
-  constructor({ docker = new Docker(), network, gpuGroups, limitMs = 30_000 }: DockerRuntimeOptions) {
+  constructor({ docker = new Docker(), network, gpuGroups, helperImage, limitMs = 30_000 }: DockerRuntimeOptions) {
     this.#docker = docker;
     this.#network = network;
     this.#gpuGroups = gpuGroups;
+    this.#helperImage = helperImage;
     this.#limitMs = limitMs;
   }
 
@@ -214,6 +221,24 @@ export class DockerRuntime implements Runtime {
     };
   }
 
+  async folderSizes(root: string): Promise<Record<string, number>> {
+    await makeFolder(root);
+    // `*` leaves out hidden names, and volumes never have one.
+    const out = await this.#help(root, true, 'cd /work && for d in *; do [ -d "$d" ] && du -sk "./$d"; done; true');
+    return Object.fromEntries(
+      out.flatMap((line) => {
+        const [, kb, name] = /^(\d+)\s+\.\/(.+)$/.exec(line) ?? [];
+        return kb && name ? [[name, Number(kb) * 1024]] : [];
+      }),
+    );
+  }
+
+  async removeFolder(root: string, name: string): Promise<void> {
+    if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) throw new Error(`"${name}" is not the folder of a volume`);
+    await makeFolder(root);
+    await this.#help(root, false, 'rm -rf -- "/work/$1"', name);
+  }
+
   onExit(cb: (podId: string, exitCode: number) => void): void {
     this.#exitListeners.push(cb);
   }
@@ -221,6 +246,51 @@ export class DockerRuntime implements Runtime {
   async close(): Promise<void> {
     this.#closed = true;
     this.#events?.destroy();
+  }
+
+  /**
+   * Runs a few lines of shell as root on one folder. Pods write their files as
+   * the user they like, so Podkiln, which is not root, often cannot read or
+   * remove them. The helper sees that folder and nothing else, not even a network.
+   */
+  async #help(root: string, readOnly: boolean, script: string, ...args: string[]): Promise<string[]> {
+    const container = await this.#within(
+      this.#docker.createContainer({
+        Image: await this.#ownImage(),
+        Entrypoint: ['/bin/sh', '-c', script, 'sh', ...args],
+        Cmd: [],
+        User: '0:0',
+        WorkingDir: '/',
+        Healthcheck: { Test: ['NONE'] },
+        HostConfig: {
+          NetworkMode: 'none',
+          ReadonlyRootfs: true,
+          CapDrop: ['ALL'],
+          CapAdd: ['DAC_OVERRIDE', 'FOWNER'],
+          SecurityOpt: ['no-new-privileges:true'],
+          Mounts: [{ Type: 'bind', Source: root, Target: '/work', ReadOnly: readOnly }],
+        },
+      }),
+      2 * this.#limitMs,
+      (late) => late.remove({ force: true }),
+    );
+    try {
+      await this.#within(container.start());
+      const { StatusCode } = (await this.#within(container.wait(), HELP_MS)) as { StatusCode: number };
+      const out: string[] = [];
+      const logs = await this.#within(container.logs({ stdout: true, stderr: StatusCode !== 0, follow: false }));
+      for await (const line of lines([logs])) out.push(line);
+      if (StatusCode !== 0) throw new Error(`working on "${root}" failed: ${out.slice(-3).join(' ')}`);
+      return out;
+    } finally {
+      await container.remove({ force: true }).catch(() => {});
+    }
+  }
+
+  /** The image this very container runs from is there for certain. */
+  async #ownImage(): Promise<string> {
+    this.#helperImage ??= (await this.#within(this.#docker.getContainer(ownName()).inspect())).Image;
+    return this.#helperImage;
   }
 
   async #drop(container: Docker.Container): Promise<void> {

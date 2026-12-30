@@ -2,6 +2,19 @@
 
 All notable changes to this project are written here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-30
+
+### Added
+
+- Volumes: named folders on the server that you create in the dashboard or over the API and mount into a pod at any path. Their files stay when the pod stops, gets a new image or is deleted. Several pods can share one, and a volume can take the place of a folder from the template.
+- The page **Volumes** with the size of each volume and the pods that use it, and a section for them in the form and the details of a pod.
+- `/api/admin/volumes` and `PUT /api/admin/pods/:id/volumes`. New pods accept `volumes`, and pods answer with theirs. The new error codes are `volume_not_found`, `volume_in_use` and `path_taken`.
+- A wiki page about volumes in English and German.
+
+### Changed
+
+- Pods also answer with the folders they took over from their template.
+
 ## [0.3.3] - 2026-12-30
 
 ### Security

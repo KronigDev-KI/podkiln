@@ -79,7 +79,7 @@ The command of a template may use the same placeholders. A placeholder without a
 
 Host folders are relative to the data folder. `models` is the shared model folder, everything else is created when needed. Pods can only mount folders below the data folder or below `PODKILN_EXTRA_ROOTS`, see [Installation](install.md#settings-in-env).
 
-Everything a program writes outside its folders is lost when the pod stops.
+Everything a program writes outside its folders and volumes is lost when the pod stops. The folders of a template are the same for all its pods; for files of a single pod, use a [volume](volumes.md).
 
 ## Programs
 

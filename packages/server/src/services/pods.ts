@@ -1,10 +1,12 @@
 import {
   type EnvVar,
   type ModelRole,
+  mountPath,
   PodkilnError,
   type PodPatch,
   PodSpec,
   type PodState,
+  type PodVolume,
   renderEnv,
   renderText,
   type TemplateSpec,
@@ -12,12 +14,13 @@ import {
 } from '@podkiln/shared';
 import { asc, eq, isNotNull, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
-import { appPods, apps, models, podModels, pods } from '../db/schema.ts';
+import { appPods, apps, models, podModels, pods, podVolumes, volumes } from '../db/schema.ts';
 import { needMB } from '../planner/memory.ts';
 import { checkBeside, checkVolumes } from '../runtime/mounts.ts';
 import type { ResolvedPod } from '../runtime/types.ts';
 import { maskEnv, openEnv, sealEnv } from './env.ts';
 import type { TemplateService } from './templates.ts';
+import { volumePath } from './volumes.ts';
 
 type Row = typeof pods.$inferSelect;
 /** The template as it was when the pod was made, plus the pod's own values. */
@@ -29,8 +32,28 @@ const MODEL_OVERHEAD = 1.08;
 const estimate = (template: TemplateSpec, list: Model[]) =>
   template.memoryMB + Math.ceil((list.reduce((sum, m) => sum + m.sizeBytes, 0) / 1024 / 1024) * MODEL_OVERHEAD);
 
+const folderOf = (v: { folder: string; container: string; readOnly: boolean }) => ({
+  host: volumePath(v.folder),
+  container: v.container,
+  readOnly: v.readOnly,
+});
+/** A volume takes the place of a template's folder, so files of a program can move out of the template. */
+function mounts(template: TemplateSpec, own: Parameters<typeof folderOf>[0][]) {
+  const taken = new Set(own.map((v) => mountPath(v.container)));
+  return [...template.volumes.filter((v) => !taken.has(mountPath(v.container))), ...own.map(folderOf)];
+}
+
 const isActive = (state: PodState) =>
   state === 'starting' || state === 'ready' || state === 'stopping' || state === 'queued';
+
+/** Covering the models would only show when the program does not find them. */
+function keepModels(template: TemplateSpec, own: { container: string }[]): void {
+  const at = template.volumes.find((v) => v.host === 'models')?.container;
+  if (at && own.some((v) => mountPath(v.container) === mountPath(at)))
+    throw new PodkilnError('path_taken', `The models are at "${at}" already`, { path: at });
+}
+
+const PLACE = { container: podVolumes.container, readOnly: podVolumes.readOnly };
 
 export class PodService {
   readonly #db: Db;
@@ -71,10 +94,11 @@ export class PodService {
   async create(input: PodSpec) {
     const spec = PodSpec.parse(input);
     const template = (await this.#templates.row(spec.templateId)).spec as TemplateSpec;
-    await this.#checkOthers(template);
+    const own = await this.#loadVolumes(spec.volumes, template);
+    await this.#checkOthers(mounts(template, own));
     const list = await this.#loadModels(spec.models);
     const stored: Stored = { template, env: sealEnv(spec.env, [], this.#key) };
-    const { env: _env, models: _models, appId, ...columns } = spec;
+    const { env: _env, models: _models, volumes: _volumes, appId, ...columns } = spec;
     const id = await this.#db.transaction(async (tx) => {
       // One at a time, or two pods could pick the same port.
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext('podkiln.ports'))`);
@@ -85,6 +109,7 @@ export class PodService {
         .returning({ id: pods.id });
       const podId = row?.id ?? '';
       if (list.length) await tx.insert(podModels).values(list.map((m) => ({ podId, modelId: m.id, role: m.role })));
+      await this.#attach(tx as unknown as Db, podId, spec.volumes);
       if (appId) {
         const [app] = await tx
           .update(apps)
@@ -133,11 +158,26 @@ export class PodService {
     return this.get(id);
   }
 
+  /** Replaces the volumes; only while the pod is stopped. What was measured stays true. */
+  async setVolumes(id: string, wanted: PodVolume[]) {
+    const row = await this.#stoppedRow(id);
+    const { template } = row.spec as Stored;
+    await this.#checkOthers(mounts(template, await this.#loadVolumes(wanted, template)), id);
+    await this.#db.transaction(async (tx) => {
+      await tx.delete(podVolumes).where(eq(podVolumes.podId, id));
+      await this.#attach(tx as unknown as Db, id, wanted);
+      await tx.update(pods).set({ updatedAt: new Date() }).where(eq(pods.id, id));
+    });
+    return this.get(id);
+  }
+
   async updateFromTemplate(id: string) {
     const row = await this.#stoppedRow(id);
     if (!row.templateId) throw new PodkilnError('template_not_found', 'The template of this pod was deleted');
     const template = (await this.#templates.row(row.templateId)).spec as TemplateSpec;
-    await this.#checkOthers(template, id);
+    const own = await this.#volumes(id);
+    keepModels(template, own);
+    await this.#checkOthers(mounts(template, own), id);
     await this.#db
       .update(pods)
       .set({
@@ -190,8 +230,8 @@ export class PodService {
     const given = env.filter(
       (e) => e.kind !== 'secret' || e.value !== undefined || !template.env.some((x) => x.name === e.name),
     );
-    const volumes = await checkVolumes(template.volumes, this.#roots);
-    await checkBeside(volumes, await this.#volumesOfOthers(id), this.#roots);
+    const folders = await checkVolumes(mounts(template, await this.#volumes(id)), this.#roots);
+    await checkBeside(folders, await this.#volumesOfOthers(id), this.#roots);
     const own = new Set(given.map((e) => e.name));
     const merged = openEnv([...template.env.filter((e) => !own.has(e.name)), ...given], this.#key);
     return {
@@ -200,7 +240,7 @@ export class PodService {
       image: template.image,
       ...(template.command && { command: template.command.map((c) => renderText(c, vars)) }),
       env: renderEnv(merged, vars),
-      volumes,
+      volumes: folders,
       gpu: template.gpu,
       containerPort: template.ports[0]?.container ?? 80,
       adapter: template.adapter,
@@ -223,21 +263,40 @@ export class PodService {
       adapter: template.adapter,
       env: maskEnv(env),
       /** What it took over from its template, which may have changed since. */
-      template: { env: maskEnv(template.env), modelRoles: template.modelRoles ?? [], memoryMB: template.memoryMB },
+      template: {
+        env: maskEnv(template.env),
+        modelRoles: template.modelRoles ?? [],
+        memoryMB: template.memoryMB,
+        volumes: template.volumes,
+      },
       models: (await this.#models(row.id)).map(({ id, role, name }) => ({ id, role, name })),
+      volumes: (await this.#volumes(row.id)).map(({ folder: _, ...v }) => v),
     };
   }
 
   async #volumesOfOthers(id?: string) {
-    const rows = await this.#db.select({ id: pods.id, spec: pods.spec }).from(pods);
-    return rows.filter((r) => r.id !== id).flatMap((r) => (r.spec as Stored).template.volumes);
+    const [rows, own] = await Promise.all([
+      this.#db.select({ id: pods.id, spec: pods.spec }).from(pods),
+      this.#db
+        .select({ podId: podVolumes.podId, folder: volumes.folder, ...PLACE })
+        .from(podVolumes)
+        .innerJoin(volumes, eq(volumes.id, podVolumes.volumeId)),
+    ]);
+    return rows
+      .filter((r) => r.id !== id)
+      .flatMap((r) =>
+        mounts(
+          (r.spec as Stored).template,
+          own.filter((v) => v.podId === r.id),
+        ),
+      );
   }
 
   /** Says early what `resolve` would refuse later, for this pod or for one that exists already. */
-  async #checkOthers(template: TemplateSpec, id?: string): Promise<void> {
+  async #checkOthers(folders: TemplateSpec['volumes'], id?: string): Promise<void> {
     const others = await this.#volumesOfOthers(id);
-    await checkBeside(template.volumes, others, this.#roots);
-    await checkBeside(others, template.volumes, this.#roots, false);
+    await checkBeside(folders, others, this.#roots);
+    await checkBeside(others, folders, this.#roots, false);
   }
 
   async #stoppedRow(id: string): Promise<Row> {
@@ -260,6 +319,31 @@ export class PodService {
       .innerJoin(models, eq(models.id, podModels.modelId))
       .where(eq(podModels.podId, podId))
       .orderBy(asc(podModels.role), asc(models.name));
+  }
+
+  #volumes(podId: string) {
+    return this.#db
+      .select({ volumeId: volumes.id, name: volumes.name, folder: volumes.folder, ...PLACE })
+      .from(podVolumes)
+      .innerJoin(volumes, eq(volumes.id, podVolumes.volumeId))
+      .where(eq(podVolumes.podId, podId))
+      .orderBy(asc(podVolumes.container));
+  }
+
+  async #loadVolumes(wanted: PodVolume[], template: TemplateSpec) {
+    keepModels(template, wanted);
+    return Promise.all(
+      wanted.map(async ({ volumeId, container, readOnly }) => {
+        const [v] = await this.#db.select().from(volumes).where(eq(volumes.id, volumeId));
+        if (!v) throw new PodkilnError('volume_not_found', 'No such volume', { id: volumeId });
+        return { folder: v.folder, container, readOnly };
+      }),
+    );
+  }
+
+  async #attach(tx: Db, podId: string, wanted: PodVolume[]): Promise<void> {
+    if (wanted.length === 0) return;
+    await tx.insert(podVolumes).values(wanted.map((v) => ({ ...v, podId, container: mountPath(v.container) })));
   }
 
   async #loadModels(wanted: PodSpec['models']): Promise<Model[]> {

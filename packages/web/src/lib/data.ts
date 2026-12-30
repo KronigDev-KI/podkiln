@@ -17,12 +17,14 @@ import type {
   Sample,
   StartRequest,
   Template,
+  Volume,
 } from './types.ts';
 
 export const usePods = () => useQuery({ queryKey: ['pods'], queryFn: () => api.get<Pod[]>('/admin/pods') });
 export const useApps = () => useQuery({ queryKey: ['apps'], queryFn: () => api.get<App[]>('/admin/apps') });
 export const useTemplates = () =>
   useQuery({ queryKey: ['templates'], queryFn: () => api.get<Template[]>('/admin/templates') });
+export const useVolumes = () => useQuery({ queryKey: ['volumes'], queryFn: () => api.get<Volume[]>('/admin/volumes') });
 /** Kept only by events, never asked for. */
 const TOLD = { enabled: false, staleTime: Number.POSITIVE_INFINITY };
 

@@ -49,6 +49,10 @@ After a restart of the server all pods are off. The first request to the app sta
 
 Stop the pod first, then choose **Edit**. The pod is a copy of its template; [Changing a template](templates.md#changing-a-template) explains how to bring changes over.
 
+## Keeping files
+
+What a program saves in its container is lost when the pod stops. To keep it, choose a [volume](volumes.md) in the form of the pod.
+
 ## Logs
 
 The tab **Logs** in the details shows what the program writes. When a start fails, the log stays until the next start, so you can read the reason.
@@ -59,4 +63,4 @@ If the template says that the first port has a web page, the pod gets its own po
 
 ## Deleting a pod
 
-Stop it, then choose **Delete** in the menu of its details. Files in its folders stay on the server.
+Stop it, then choose **Delete** in the menu of its details. Its volumes and the files in its folders stay on the server.

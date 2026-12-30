@@ -5,6 +5,7 @@ import {
   Container,
   Ellipsis,
   FileCog,
+  HardDrive,
   History,
   House,
   Layers,
@@ -24,7 +25,7 @@ import { Palette } from './Palette.tsx';
 import { useAppState } from './state.tsx';
 
 export type PageKey =
-  'overview' | 'apps' | 'pods' | 'activity' | 'templates' | 'models' | 'settings' | 'wiki' | 'reference';
+  'overview' | 'apps' | 'pods' | 'activity' | 'templates' | 'models' | 'volumes' | 'settings' | 'wiki' | 'reference';
 export const PAGES: { key: PageKey; href: string; icon: LucideIcon }[] = [
   { key: 'overview', href: '/', icon: House },
   { key: 'apps', href: '/apps', icon: Layers },
@@ -32,6 +33,7 @@ export const PAGES: { key: PageKey; href: string; icon: LucideIcon }[] = [
   { key: 'activity', href: '/activity', icon: History },
   { key: 'templates', href: '/templates', icon: FileCog },
   { key: 'models', href: '/models', icon: Boxes },
+  { key: 'volumes', href: '/volumes', icon: HardDrive },
   { key: 'settings', href: '/settings', icon: Settings2 },
   { key: 'wiki', href: '/wiki', icon: BookOpen },
   { key: 'reference', href: '/reference', icon: Braces },
@@ -100,9 +102,9 @@ function Side() {
       <nav aria-label={t.nav.main}>
         {PAGES.slice(0, 4).map(item)}
         <h6>{t.nav.library}</h6>
-        {PAGES.slice(4, 7).map(item)}
+        {PAGES.slice(4, 8).map(item)}
         <h6>{t.nav.help}</h6>
-        {PAGES.slice(7).map(item)}
+        {PAGES.slice(8).map(item)}
         <button type="button" className="ni more" onClick={() => setPalette(true)}>
           <Ellipsis className="ic" aria-hidden />
           <span>{t.nav.more}</span>

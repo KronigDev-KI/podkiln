@@ -150,6 +150,12 @@ function Details({ pod }: { pod: PodView }) {
         ] as [string, string][])
       : []),
     ...pod.models.map((m): [string, string] => [t.templateForm.role[m.role], m.name]),
+    ...pod.volumes.map((v): [string, React.ReactNode] => [
+      t.podForm.volume,
+      <span key="v">
+        {v.name} <code>{v.container}</code>
+      </span>,
+    ]),
     [t.pods.apps, pod.appNames.join(', ') || t.common.none],
     [t.pods.template, templates?.find((x) => x.id === pod.templateId)?.name ?? '–'],
     [t.pods.image, <code key="i">{pod.image}</code>],
@@ -158,8 +164,8 @@ function Details({ pod }: { pod: PodView }) {
   ];
   return (
     <dl className="dl">
-      {rows.map(([k, v]) => (
-        <div key={k}>
+      {rows.map(([k, v], i) => (
+        <div key={`${k} ${i}`}>
           <dt>{k}</dt>
           <dd>{v}</dd>
         </div>

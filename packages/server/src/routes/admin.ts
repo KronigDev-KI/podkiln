@@ -4,9 +4,11 @@ import {
   PodkilnError,
   PodPatch,
   PodSpec,
+  PodVolumes,
   Settings,
   TemplateExport,
   TemplateInput,
+  VolumeInput,
 } from '@podkiln/shared';
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
@@ -35,6 +37,7 @@ import {
   RemoteModel,
   StartRequest,
   Template,
+  Volume,
 } from './answers.ts';
 import { onAbort, openStream } from './sse.ts';
 
@@ -45,6 +48,7 @@ const Confirm = z
   .strictObject({ stop: z.array(z.uuid()).max(100).optional().describe('Pods to stop instead of the proposed ones') })
   .nullish();
 const PodConfig = PodSpec.pick({ env: true, models: true });
+const VolumeList = z.strictObject({ volumes: PodVolumes });
 const KeyInput = z
   .strictObject({
     name: z.string().trim().min(1).max(80).describe('Name shown in the dashboard'),
@@ -57,7 +61,7 @@ const KeyInput = z
   });
 
 export function adminRoutes(kiln: Kiln, keys: KeyService, guard: Guard, ports: PortManager): FastifyPluginAsync {
-  const { templates, pods, apps, models, coordinator, settings, audit } = kiln;
+  const { templates, pods, volumes, apps, models, coordinator, settings, audit } = kiln;
 
   /** Starts by hand: anything that would stop another pod comes back as a question. */
   async function startByHand(podId: string, appId: string | null, reply: FastifyReply) {
@@ -211,7 +215,15 @@ export function adminRoutes(kiln: Kiln, keys: KeyService, guard: Guard, ports: P
             tags,
             summary: 'Create a pod from a template',
             response: { 201: Pod },
-            errors: ['template_not_found', 'app_not_found', 'not_found', 'no_free_port'],
+            errors: [
+              'template_not_found',
+              'app_not_found',
+              'not_found',
+              'volume_not_found',
+              'path_taken',
+              'path_not_allowed',
+              'no_free_port',
+            ],
             body: PodSpec,
           },
         },
@@ -249,6 +261,20 @@ export function adminRoutes(kiln: Kiln, keys: KeyService, guard: Guard, ports: P
           },
         },
         (req) => pods.configure(req.params.id, req.body),
+      );
+      app.put<{ Params: Id; Body: z.infer<typeof VolumeList> }>(
+        '/pods/:id/volumes',
+        {
+          schema: {
+            tags,
+            summary: 'Replace the volumes of a stopped pod',
+            response: { 200: Pod },
+            errors: ['pod_not_found', 'volume_not_found', 'pod_running', 'path_taken', 'path_not_allowed'],
+            params: Id,
+            body: VolumeList,
+          },
+        },
+        (req) => pods.setVolumes(req.params.id, req.body.volumes),
       );
       app.delete<{ Params: Id }>(
         '/pods/:id',
@@ -297,7 +323,14 @@ export function adminRoutes(kiln: Kiln, keys: KeyService, guard: Guard, ports: P
             tags,
             summary: 'Take over the current template',
             response: { 200: Pod },
-            errors: ['pod_not_found', 'template_not_found', 'pod_running', 'no_free_port'],
+            errors: [
+              'pod_not_found',
+              'template_not_found',
+              'pod_running',
+              'path_taken',
+              'path_not_allowed',
+              'no_free_port',
+            ],
             params: Id,
           },
         },
@@ -332,6 +365,64 @@ export function adminRoutes(kiln: Kiln, keys: KeyService, guard: Guard, ports: P
           } finally {
             stream.end();
           }
+        },
+      );
+    }
+
+    // Volumes
+    {
+      const tags = ['volumes'];
+      app.get(
+        '/volumes',
+        { schema: { tags, summary: 'List volumes with their size and pods', response: { 200: z.array(Volume) } } },
+        () => volumes.list(),
+      );
+      app.post<{ Body: VolumeInput }>(
+        '/volumes',
+        { schema: { tags, summary: 'Create a volume', response: { 201: Volume }, body: VolumeInput } },
+        async (req, reply) => reply.code(201).send(await volumes.create(req.body)),
+      );
+      app.get<{ Params: Id }>(
+        '/volumes/:id',
+        {
+          schema: {
+            tags,
+            summary: 'Read a volume',
+            response: { 200: Volume },
+            errors: ['volume_not_found'],
+            params: Id,
+          },
+        },
+        (req) => volumes.get(req.params.id),
+      );
+      app.put<{ Params: Id; Body: VolumeInput }>(
+        '/volumes/:id',
+        {
+          schema: {
+            tags,
+            summary: 'Rename a volume; its folder stays the same',
+            response: { 200: Volume },
+            errors: ['volume_not_found'],
+            params: Id,
+            body: VolumeInput,
+          },
+        },
+        (req) => volumes.rename(req.params.id, req.body),
+      );
+      app.delete<{ Params: Id }>(
+        '/volumes/:id',
+        {
+          schema: {
+            tags,
+            summary: 'Delete a volume and all its files',
+            response: { 204: Nothing },
+            errors: ['volume_not_found', 'volume_in_use'],
+            params: Id,
+          },
+        },
+        async (req, reply) => {
+          await volumes.remove(req.params.id);
+          return reply.code(204).send();
         },
       );
     }
