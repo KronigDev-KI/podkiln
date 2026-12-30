@@ -212,6 +212,17 @@ describe('checkMount', () => {
       code: 'path_not_allowed',
     });
     await checkBeside(at('data/x'), at('data', true), roots);
+    // The other pod could change where these links lead, wherever they point today.
+    await mkdir(join(dir, 'root/changing'), { recursive: true });
+    await mkdir(join(dir, 'root/elsewhere'), { recursive: true });
+    await symlink(join(dir, 'root/elsewhere'), join(dir, 'root/changing/link'), 'junction');
+    await symlink(join(dir, 'root/changing/link'), join(dir, 'root/detour'), 'junction');
+    for (const host of ['changing/link', 'changing/link/deeper', 'detour'])
+      await expect(checkBeside(at(host), at('changing'), roots)).rejects.toMatchObject({ code: 'path_not_allowed' });
+    await checkBeside(at('elsewhere'), at('changing'), roots);
+    await symlink(join(dir, 'root/loop'), join(dir, 'root/loop'), 'junction');
+    await expect(checkBeside(at('loop'), [], roots)).rejects.toMatchObject({ code: 'path_not_allowed' });
+    await checkBeside(at('loop'), [], roots, false);
     await checkBeside(at('data'), at('data'), roots);
     await checkBeside(at('data'), at('data/x'), roots);
     await checkBeside(at('data2'), at('data'), roots);

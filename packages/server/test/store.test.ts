@@ -326,7 +326,14 @@ const ranged =
   (req: IncomingMessage, res: ServerResponse) => {
     open_++;
     peak = Math.max(peak, open_);
-    res.once('close', () => open_--);
+    // The client may ask for its next piece as soon as it has the last byte, before we notice the end.
+    let counted = true;
+    const done = () => {
+      if (counted) open_--;
+      counted = false;
+    };
+    res.once('close', done);
+    sockets.add(req.socket);
     if (open_ > most) return void res.writeHead(429).end();
     const [, from = '0', to = ''] = /bytes=(\d+)-(\d*)/.exec(req.headers.range ?? '') ?? [];
     const [start, end] = [Number(from), to ? Number(to) + 1 : body.length];
@@ -338,12 +345,14 @@ const ranged =
     const send = (at: number): void => {
       if (at >= end) return void res.end();
       if (res.destroyed) return;
+      if (at + bite >= end) done();
       res.write(body.subarray(at, Math.min(end, at + bite)), () => setTimeout(send, 1, at + bite));
     };
     send(start);
   };
 let open_ = 0;
 let peak = 0;
+const sockets = new Set<unknown>();
 const fast = (over = {}, options = {}) =>
   store({ connections: 4, pieceBytes: 40_000 }).fetch(
     'text/a.gguf',
@@ -353,11 +362,13 @@ const fast = (over = {}, options = {}) =>
 
 test('large files load over several connections and come out whole', async () => {
   open_ = peak = 0;
+  sockets.clear();
   answer = ranged();
   const progress: number[] = [];
   await fast({ sha256: SHA }, { onBytes: (n: number) => progress.push(n) });
   expect((await saved()).equals(BODY)).toBe(true);
   expect(peak).toBe(4);
+  expect(sockets.size).toBe(4);
   expect(progress.at(-1)).toBe(BODY.length);
   expect(progress).toEqual([...progress].sort((a, b) => a - b));
   expect(await left()).toEqual(['a.gguf']);

@@ -23,12 +23,12 @@ HOME.addSubnet('fe80::', 10, 'ipv6');
 /** Whether an IP address belongs to this machine or a private network. */
 export const isHome = (ip: string) => isIP(ip) !== 0 && HOME.check(ip, isIP(ip) === 6 ? 'ipv6' : 'ipv4');
 
-/** Whether an address leads to this machine or a private network right now. */
+/** Whether an address leads only to this machine or a private network right now. */
 export async function leadsHome(url: URL): Promise<boolean> {
   const host = url.hostname.replace(/^\[|\]$/g, '');
   if (isIP(host)) return isHome(host);
   const found = await lookup(host, { all: true }).catch(() => []);
-  return found.some((a) => isHome(a.address));
+  return found.length > 0 && found.every((a) => isHome(a.address));
 }
 
 const intoYourNetwork = () => new PodkilnError('source_unreachable', 'The source sends us into your own network');
@@ -60,13 +60,17 @@ type Init = {
  */
 export async function fetchSource(address: string, { headers, signal, home }: Init): Promise<Response> {
   let url = new URL(address);
-  const allowed = home ?? (await leadsHome(url));
-  const dispatcher = allowed ? ANYWHERE : OUTSIDE;
+  let allowed = home ?? (await leadsHome(url));
   const sent = { ...headers };
   for (let hop = 0; hop < 10; hop++) {
     // Names are checked when connecting, plain IP addresses are never looked up.
     if (!allowed && isHome(url.hostname.replace(/^\[|\]$/g, ''))) throw intoYourNetwork();
-    const res = await fetch(url, { headers: sent, signal, redirect: 'manual', dispatcher }).catch((e) => {
+    const res = await fetch(url, {
+      headers: sent,
+      signal,
+      redirect: 'manual',
+      dispatcher: allowed ? ANYWHERE : OUTSIDE,
+    }).catch((e) => {
       throw e.cause instanceof PodkilnError ? e.cause : e;
     });
     const to = res.headers.get('location');
@@ -76,6 +80,8 @@ export async function fetchSource(address: string, { headers, signal, home }: In
     const next = URL.canParse(to, url.href) ? new URL(to, url.href) : null;
     if (!next || !/^https?:$/.test(next.protocol))
       throw new PodkilnError('source_unreachable', 'The source sends us to an address that cannot be used');
+    // Once a server on the internet has a say, there is no way back.
+    allowed &&= await leadsHome(next);
     if (next.origin !== url.origin) delete sent.authorization;
     url = next;
   }

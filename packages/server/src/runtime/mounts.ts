@@ -1,5 +1,5 @@
-import { lstat, realpath } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { lstat, readlink, realpath } from 'node:fs/promises';
+import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { PodkilnError } from '@podkiln/shared';
 
 /** Follows symlinks as far as the path exists; the rest is appended unchanged. */
@@ -32,35 +32,57 @@ export async function checkMount(path: string, roots: string[]): Promise<string>
 }
 
 type Volume = { host: string; readOnly: boolean };
-const inWritable = (host: string, inner: string, outer: string) =>
-  new PodkilnError('path_not_allowed', `"${inner}" is inside "${outer}", which a pod may change`, { path: host });
 
-/**
- * Refuses folders inside ones that other pods may write to. What `checkVolumes`
- * prevents within a template could otherwise be done with two of them.
- */
-export async function checkBeside(volumes: Volume[], others: Volume[], roots: string[]): Promise<void> {
-  const at = (v: Volume) => realish(resolve(roots[0] ?? '/', v.host)).catch(() => null);
-  const outer = await Promise.all(others.filter((v) => !v.readOnly).map(at));
-  for (const v of volumes) {
-    const real = await at(v);
-    const found = real !== null && outer.find((o) => o !== null && o !== real && inside(o, real));
-    if (real && found) throw inWritable(v.host, real, found);
+/** Every place the system passes on the way to a folder, links included. The last one is the folder itself. */
+async function way(path: string): Promise<string[]> {
+  const seen: string[] = [];
+  let at = parse(path).root;
+  let rest = relative(at, path).split(sep).filter(Boolean);
+  for (let links = 0; rest.length > 0; ) {
+    const next = join(at, rest.shift() ?? '');
+    seen.push(next);
+    const found = await lstat(next).catch((e: NodeJS.ErrnoException) => {
+      if (e.code === 'ENOENT') return null;
+      throw e;
+    });
+    if (!found?.isSymbolicLink()) {
+      at = next;
+      continue;
+    }
+    if (++links > 40) throw new Error('too many links');
+    const target = resolve(at, await readlink(next));
+    at = parse(target).root;
+    rest = [...relative(at, target).split(sep).filter(Boolean), ...rest];
   }
+  return seen;
 }
 
 /**
- * Checks all folders of a pod and returns their host paths. A folder inside
- * another one that the pod may write to is refused: a second pod of the same
- * template could swap it for a link while this one starts, and Docker would
- * follow it anywhere on the machine.
+ * Refuses folders whose way leads through one that a pod may write to. That
+ * pod could swap a part of the way for a link while another pod starts, and
+ * Docker would follow it anywhere on the machine. A folder whose way cannot be
+ * followed is refused too, unless `strict` is off.
  */
+export async function checkBeside(volumes: Volume[], others: Volume[], roots: string[], strict = true): Promise<void> {
+  const ways = (list: Volume[]) =>
+    Promise.all(list.map((v) => way(resolve(roots[0] ?? '/', v.host)).catch(() => null)));
+  const outer = (await ways(others.filter((v) => !v.readOnly))).flatMap((w) => w?.at(-1) ?? []);
+  const inner = await ways(volumes);
+  volumes.forEach((v, i) => {
+    const steps = inner[i];
+    if (!steps && strict)
+      throw new PodkilnError('path_not_allowed', `"${v.host}" cannot be followed`, { path: v.host });
+    const found = outer.find((o) => steps?.some((step) => step !== o && inside(o, step)));
+    if (found)
+      throw new PodkilnError('path_not_allowed', `"${v.host}" is inside "${found}", which a pod may change`, {
+        path: v.host,
+      });
+  });
+}
+
+/** Checks all folders of a pod and returns their host paths. Two pods of the same template share them. */
 export async function checkVolumes<V extends Volume>(volumes: V[], roots: string[]): Promise<V[]> {
   const found = await Promise.all(volumes.map(async (v) => ({ ...v, host: await checkMount(v.host, roots) })));
-  const real = await Promise.all(found.map((v) => realish(v.host)));
-  found.forEach((inner, i) => {
-    const outer = found.find((o, j) => !o.readOnly && real[i] !== real[j] && inside(real[j] ?? '', real[i] ?? ''));
-    if (outer) throw inWritable(inner.host, inner.host, outer.host);
-  });
+  await checkBeside(found, found, roots);
   return found;
 }

@@ -192,6 +192,16 @@ describe('model sources', () => {
     expect(vi.mocked(fetch).mock.calls.length).toBe(before + 1);
   });
 
+  test('a detour over the internet does not lead back home', async () => {
+    const redirect = (location: string) => new Response(null, { status: 302, headers: { location } });
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(redirect('https://1.1.1.1/b'))
+      .mockResolvedValueOnce(redirect('http://192.168.2.1/reboot'));
+    const before = vi.mocked(fetch).mock.calls.length;
+    await expect(fetchSource('http://127.0.0.1/a', init())).rejects.toMatchObject({ code: 'source_unreachable' });
+    expect(vi.mocked(fetch).mock.calls.length).toBe(before + 2);
+  });
+
   test('a name that leads home only when connecting is refused', async () => {
     let asked = 0;
     const base = await serve(createServer((_req, res) => res.end(`${++asked}`)));

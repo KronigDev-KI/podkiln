@@ -2,6 +2,17 @@
 
 All notable changes to this project are written here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.2] - 2026-12-30
+
+### Changed
+
+- Large downloads keep their connections for the next part of the file instead of opening new ones.
+
+### Security
+
+- A folder that is reached through a link inside a folder another pod may change is refused as well. The other pod could have changed where the link leads.
+- A source in your own network that sends a download to the internet can no longer be sent back into your network from there.
+
 ## [0.3.1] - 2026-12-30
 
 ### Added
@@ -77,6 +88,7 @@ First version. Not tested with real AI programs yet.
 - Demo mode without a GPU
 - Optional HTTPS with Caddy
 
+[0.3.2]: https://github.com/KronigDev/podkiln/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/KronigDev/podkiln/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/KronigDev/podkiln/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/KronigDev/podkiln/compare/v0.2.0...v0.2.1

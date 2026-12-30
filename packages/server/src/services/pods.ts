@@ -71,9 +71,7 @@ export class PodService {
   async create(input: PodSpec) {
     const spec = PodSpec.parse(input);
     const template = (await this.#templates.row(spec.templateId)).spec as TemplateSpec;
-    const others = await this.#allVolumes();
-    await checkBeside(template.volumes, others, this.#roots);
-    await checkBeside(others, template.volumes, this.#roots);
+    await this.#checkOthers(template);
     const list = await this.#loadModels(spec.models);
     const stored: Stored = { template, env: sealEnv(spec.env, [], this.#key) };
     const { env: _env, models: _models, appId, ...columns } = spec;
@@ -139,6 +137,7 @@ export class PodService {
     const row = await this.#stoppedRow(id);
     if (!row.templateId) throw new PodkilnError('template_not_found', 'The template of this pod was deleted');
     const template = (await this.#templates.row(row.templateId)).spec as TemplateSpec;
+    await this.#checkOthers(template, id);
     await this.#db
       .update(pods)
       .set({
@@ -192,7 +191,7 @@ export class PodService {
       (e) => e.kind !== 'secret' || e.value !== undefined || !template.env.some((x) => x.name === e.name),
     );
     const volumes = await checkVolumes(template.volumes, this.#roots);
-    await checkBeside(template.volumes, await this.#allVolumes(), this.#roots);
+    await checkBeside(volumes, await this.#volumesOfOthers(id), this.#roots);
     const own = new Set(given.map((e) => e.name));
     const merged = openEnv([...template.env.filter((e) => !own.has(e.name)), ...given], this.#key);
     return {
@@ -229,9 +228,16 @@ export class PodService {
     };
   }
 
-  async #allVolumes() {
-    const rows = await this.#db.select({ spec: pods.spec }).from(pods);
-    return rows.flatMap((r) => (r.spec as Stored).template.volumes);
+  async #volumesOfOthers(id?: string) {
+    const rows = await this.#db.select({ id: pods.id, spec: pods.spec }).from(pods);
+    return rows.filter((r) => r.id !== id).flatMap((r) => (r.spec as Stored).template.volumes);
+  }
+
+  /** Says early what `resolve` would refuse later, for this pod or for one that exists already. */
+  async #checkOthers(template: TemplateSpec, id?: string): Promise<void> {
+    const others = await this.#volumesOfOthers(id);
+    await checkBeside(template.volumes, others, this.#roots);
+    await checkBeside(others, template.volumes, this.#roots, false);
   }
 
   async #stoppedRow(id: string): Promise<Row> {

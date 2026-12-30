@@ -453,8 +453,11 @@ class Load {
   /** Writes an answer into its gap and hangs up when the gap is full. */
   async fill(gap: Gap, res: Response, patience: Patience, out: FileHandle, wrote: () => Promise<void>): Promise<void> {
     const last = this.state.gaps.every((g) => g === gap || g.end <= gap.at);
+    const announced = Number(res.headers.get('content-length') ?? Number.POSITIVE_INFINITY);
+    let got = 0;
     for await (const chunk of res.body ?? []) {
       patience.renew();
+      got += chunk.length;
       if (last && chunk.length > gap.end - gap.at)
         throw new PodkilnError('checksum_mismatch', 'The file is larger than announced');
       const wanted = Math.min(chunk.length, gap.end - gap.at);
@@ -465,7 +468,8 @@ class Load {
         gap.at += bytesWritten;
       }
       await wrote();
-      if (gap.at >= gap.end && !last) break;
+      // Breaking off costs the connection. An answer read to its end leaves it for the next piece.
+      if (gap.at >= gap.end && !last && got < announced) break;
     }
     // Without a size, the end of the answer is the end of the file.
     if (gap.end === Number.POSITIVE_INFINITY) gap.end = gap.at;

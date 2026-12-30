@@ -93,6 +93,32 @@ describe('templates, pods and apps', () => {
     await expect(k.templates.create({ name: 'X', spec: bad })).rejects.toMatchObject({ code: 'path_not_allowed' });
   });
 
+  test('a pod gets no folder inside one that another pod may change, and the other way round', async () => {
+    const make = async (name: string, host: string, readOnly: boolean) => {
+      const at = await k.templates.create({
+        name,
+        spec: spec({ env: [], volumes: [{ host, container: '/v', readOnly }] }),
+      });
+      return { at, pod: () => k.pods.create({ name, templateId: at.id } as never) };
+    };
+    const refused = { code: 'path_not_allowed' };
+    const outer = await (await make('Outer', 'shared', false)).pod();
+    await expect((await make('Inner', 'shared/in', true)).pod()).rejects.toMatchObject(refused);
+    const other = await make('Other', 'free/in', true);
+    const inner = await other.pod();
+    await expect((await make('Around', 'free', false)).pod()).rejects.toMatchObject(refused);
+
+    await k.templates.update(other.at.id, {
+      name: 'Other',
+      spec: spec({ env: [], volumes: [{ host: 'shared/in', container: '/v', readOnly: true }] }),
+    });
+    await expect(k.pods.updateFromTemplate(inner.id)).rejects.toMatchObject(refused);
+    expect((await k.pods.resolve(inner.id)).volumes[0]?.host).toMatch(/in$/);
+    await k.pods.remove(outer.id);
+    await k.pods.updateFromTemplate(inner.id);
+    await k.pods.remove(inner.id);
+  });
+
   test('a running pod can be neither changed nor deleted', async () => {
     const id = await k.pod('run', 1000);
     await k.ready(id);
