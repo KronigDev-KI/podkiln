@@ -76,7 +76,7 @@ export const openapi: FastifyDynamicSwaggerOptions = {
         'Starts and switches pods and manages everything the dashboard can. Programs need only the group "control".',
       license: { name: 'MIT', identifier: 'MIT' },
     },
-    externalDocs: { url: 'https://github.com/KronigDev/podkiln/blob/main/docs/en/api.md' },
+    externalDocs: { url: 'https://github.com/KronigDev-KI/podkiln/blob/main/docs/en/api.md' },
     tags: [
       { name: 'control', description: 'For programs. A key for one app reaches only this group.' },
       { name: 'templates', description: 'How programs run' },

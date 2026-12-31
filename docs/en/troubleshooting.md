@@ -105,4 +105,4 @@ Programs see these codes, the dashboard shows their meaning.
 
 ## Asking for help
 
-Open an [issue on GitHub](https://github.com/KronigDev/podkiln/issues). Say what you did, what happened, and add the log. Remove addresses of apps and keys first.
+Open an [issue on GitHub](https://github.com/KronigDev-KI/podkiln/issues). Say what you did, what happened, and add the log. Remove addresses of apps and keys first.

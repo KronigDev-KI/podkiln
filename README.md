@@ -35,7 +35,7 @@ Open http://localhost:7070 and enter the setup code from the log.
 You need Linux with Docker Engine and the Compose plugin.
 
 ```bash
-git clone https://github.com/KronigDev/podkiln.git && cd podkiln
+git clone https://github.com/KronigDev-KI/podkiln.git && cd podkiln
 sudo mkdir -p /srv/podkiln && sudo chown 1000:1000 /srv/podkiln
 ./scripts/install.sh
 docker compose up -d --build

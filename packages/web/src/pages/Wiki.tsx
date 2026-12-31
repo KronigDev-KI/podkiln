@@ -12,7 +12,7 @@ import { Page } from '../ui/Shell.tsx';
 import { isWikiPage, WIKI, WIKI_PAGES, type WikiGroup } from '../wiki/pages.ts';
 
 const SOURCES = { en: () => import('../wiki/en.ts'), de: () => import('../wiki/de.ts') };
-const REPOSITORY = 'https://github.com/KronigDev/podkiln/blob/main/';
+const REPOSITORY = 'https://github.com/KronigDev-KI/podkiln/blob/main/';
 
 const textOf = (node: ReactNode): string =>
   Children.toArray(node)

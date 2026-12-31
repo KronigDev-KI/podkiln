@@ -2,6 +2,12 @@
 
 All notable changes to this project are written here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.2] - 2026-12-31
+
+### Changed
+
+- Podkiln now lives at `KronigDev-KI/podkiln` on GitHub. The links in the dashboard, the wiki and the API description lead there. Old links are forwarded, but an existing installation should use the new address: `git remote set-url origin https://github.com/KronigDev-KI/podkiln.git`. A runner for automatic updates has to be registered again, and its guard script needs the new name.
+
 ## [0.4.1] - 2026-12-31
 
 ### Added
@@ -114,10 +120,13 @@ First version. Not tested with real AI programs yet.
 - Demo mode without a GPU
 - Optional HTTPS with Caddy
 
-[0.3.3]: https://github.com/KronigDev/podkiln/compare/v0.3.2...v0.3.3
-[0.3.2]: https://github.com/KronigDev/podkiln/compare/v0.3.1...v0.3.2
-[0.3.1]: https://github.com/KronigDev/podkiln/compare/v0.3.0...v0.3.1
-[0.3.0]: https://github.com/KronigDev/podkiln/compare/v0.2.1...v0.3.0
-[0.2.1]: https://github.com/KronigDev/podkiln/compare/v0.2.0...v0.2.1
-[0.2.0]: https://github.com/KronigDev/podkiln/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/KronigDev/podkiln/releases/tag/v0.1.0
+[0.4.2]: https://github.com/KronigDev-KI/podkiln/compare/v0.4.1...v0.4.2
+[0.4.1]: https://github.com/KronigDev-KI/podkiln/compare/v0.4.0...v0.4.1
+[0.4.0]: https://github.com/KronigDev-KI/podkiln/compare/v0.3.3...v0.4.0
+[0.3.3]: https://github.com/KronigDev-KI/podkiln/compare/v0.3.2...v0.3.3
+[0.3.2]: https://github.com/KronigDev-KI/podkiln/compare/v0.3.1...v0.3.2
+[0.3.1]: https://github.com/KronigDev-KI/podkiln/compare/v0.3.0...v0.3.1
+[0.3.0]: https://github.com/KronigDev-KI/podkiln/compare/v0.2.1...v0.3.0
+[0.2.1]: https://github.com/KronigDev-KI/podkiln/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/KronigDev-KI/podkiln/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/KronigDev-KI/podkiln/releases/tag/v0.1.0

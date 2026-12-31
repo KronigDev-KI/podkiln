@@ -105,4 +105,4 @@ Programme sehen diese Codes, die Oberfläche zeigt ihre Bedeutung.
 
 ## Um Hilfe bitten
 
-Öffne ein [Issue auf GitHub](https://github.com/KronigDev/podkiln/issues). Schreib, was du gemacht hast und was passiert ist, und häng das Log an. Entferne vorher die Adressen von Apps und alle Schlüssel.
+Öffne ein [Issue auf GitHub](https://github.com/KronigDev-KI/podkiln/issues). Schreib, was du gemacht hast und was passiert ist, und häng das Log an. Entferne vorher die Adressen von Apps und alle Schlüssel.
