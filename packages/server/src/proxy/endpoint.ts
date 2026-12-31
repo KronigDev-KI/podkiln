@@ -7,6 +7,7 @@ import type { LivePod } from '../coordinator/coordinator.ts';
 import type { Kiln } from '../kiln.ts';
 import type { AppView } from '../services/apps.ts';
 import { clientGone, forward, refuse, sendError, tunnel, watchClient, whileAllowed } from './forward.ts';
+import { beginCaller, wakeAndWait } from './wake.ts';
 
 const PREFIX = /^\/e\/([^/?]+)(.*)$/;
 
@@ -26,6 +27,25 @@ const pathOf = (rest: string) => rest.split('?')[0] || '/';
 export function registerEndpoint(app: FastifyInstance, kiln: Kiln): void {
   const { apps, coordinator, activity, adapterFor, pods, settings } = kiln;
 
+  /** Runs `work` once the pod is ready. Both the pod and whoever asks from inside another one count as working. */
+  async function use(
+    req: IncomingMessage,
+    podId: string,
+    passive: boolean,
+    ready: () => Promise<LivePod>,
+    work: (live: LivePod) => Promise<void>,
+  ): Promise<void> {
+    if (passive) return work(await ready());
+    // Marked before the wait, or the pod that asks could be stopped to make room for the one it asks.
+    const endCaller = beginCaller(kiln, req);
+    try {
+      const live = await ready();
+      await work(live).finally(activity.begin(podId));
+    } finally {
+      endCaller();
+    }
+  }
+
   async function open(url: string): Promise<{ app: AppView; podId: string; rest: string }> {
     const [, secret = '', rest = ''] = url.match(PREFIX) ?? [];
     const found = await apps.findByEndpoint(secret);
@@ -43,29 +63,14 @@ export function registerEndpoint(app: FastifyInstance, kiln: Kiln): void {
   /** Starts the pod by the rules of the app and waits for it, up to the hold time. */
   async function wake(a: AppView, podId: string, gone: AbortSignal): Promise<LivePod> {
     if (!a.wakeOnRequest) throw new PodkilnError('pod_asleep', 'The pod is not running');
-    const { policy, holdSec } = await settings.get();
-    const r = await coordinator.request({ podId, appId: a.id, origin: 'wake', policy: a.policy ?? policy });
-    const timeout = AbortSignal.timeout(holdSec * 1000);
-    try {
-      return await coordinator.waitReady(r.id, AbortSignal.any([gone, timeout]));
-    } catch (e) {
-      if (!timeout.aborted) throw e;
-      const { state } = await coordinator.get(r.id);
-      const { freeMB } = await coordinator.memory();
-      const details = { needMB: (await pods.get(podId)).need.mb, freeMB };
-      if (state === 'starting')
-        throw new PodkilnError('pod_starting', 'The pod is still loading; try again shortly', details);
-      if (r.state === 'needs_confirmation') {
-        throw new PodkilnError('awaiting_confirmation', 'The owner has to agree to stop other pods first', details);
-      }
-      throw new PodkilnError('memory_busy', 'Other pods are using the memory right now', details);
-    }
+    const { policy } = await settings.get();
+    return wakeAndWait(kiln, { podId, appId: a.id, policy: a.policy ?? policy }, gone);
   }
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const gone = clientGone(res);
     const { app: a, podId, rest } = await open(req.url ?? '');
-    let live = coordinator.livePod(podId);
+    const live = coordinator.livePod(podId);
     if (req.method === 'OPTIONS' && !live) {
       // The real request follows and wakes the pod.
       res.writeHead(204, {
@@ -88,37 +93,40 @@ export function registerEndpoint(app: FastifyInstance, kiln: Kiln): void {
         .end(JSON.stringify(answer.body));
       return;
     }
-    live ??= await wake(a, podId, gone);
-    const end = passive ? null : activity.begin(podId);
-    try {
-      const target = live.address + rest;
-      await whileAllowed(
-        () => stillOpen(req.url ?? '', podId),
-        gone,
-        (gone) => forward(req, res, target, gone, SANDBOX),
-      );
-    } finally {
-      end?.();
-    }
+    await use(
+      req,
+      podId,
+      passive,
+      async () => live ?? wake(a, podId, gone),
+      ({ address }) =>
+        whileAllowed(
+          () => stillOpen(req.url ?? '', podId),
+          gone,
+          (gone) => forward(req, res, address + rest, gone, SANDBOX),
+        ),
+    );
   }
 
   async function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
     const watched = watchClient(socket, head);
     const { app: a, podId, rest } = await open(req.url ?? '');
-    let live = coordinator.livePod(podId);
+    const live = coordinator.livePod(podId);
     const pod = live ?? (await pods.resolve(podId));
     const passive = adapterFor(pod).isPassive('GET', pathOf(rest), pod);
     if (!live && passive) throw new PodkilnError('pod_asleep', 'The pod is not running');
-    live ??= await wake(a, podId, watched.gone);
-    const end = passive ? null : activity.begin(podId);
-    const stopAsking = recheck(
-      () => stillOpen(req.url ?? '', podId),
-      () => socket.destroy(),
+    await use(
+      req,
+      podId,
+      passive,
+      async () => live ?? wake(a, podId, watched.gone),
+      ({ address }) => {
+        const stopAsking = recheck(
+          () => stillOpen(req.url ?? '', podId),
+          () => socket.destroy(),
+        );
+        return tunnel(req, socket, watched, address + rest).finally(stopAsking);
+      },
     );
-    await tunnel(req, socket, watched, live.address + rest).finally(() => {
-      stopAsking();
-      end?.();
-    });
   }
 
   app.register(async (scope) => {

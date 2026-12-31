@@ -1,9 +1,10 @@
-import { AppSpec, TemplateInput } from '@podkiln/shared';
+import { AppSpec, GitBuildInput, RegistryInput, TemplateInput } from '@podkiln/shared';
 import { expect, test } from 'vitest';
 import { en } from '../src/i18n/en.ts';
 import { validate } from '../src/lib/validate.ts';
 import { slugOf } from '../src/pages/AppForm.tsx';
 import { envProblems, envRow, toEnv } from '../src/ui/EnvEditor.tsx';
+import { sidecarDraft, sidecarProblems, toSidecar } from '../src/ui/SidecarEditor.tsx';
 
 test('problems are named at their field, in words', () => {
   const spec = { image: 'no-tag', ports: [{ container: null }], env: [{ name: '1', kind: 'plain', value: '' }] };
@@ -64,4 +65,79 @@ test('a stored secret cannot become an empty text, and a replaced one needs a va
   const own = envRow({ name: 'K', kind: 'secret', value: '' }, true);
   expect(envProblems([own], en)).toEqual({ [own.key]: en.invalid.secretEmpty });
   expect(envProblems([{ ...own, value: 'x' }], en)).toEqual({});
+});
+
+test('problems of another container are named at that container', () => {
+  const problems = (...sidecars: object[]) => {
+    const spec = { image: 'example/tool:1', ports: [{ container: 80 }], sidecars };
+    const result = validate(TemplateInput, { name: 'Tool', spec }, en);
+    return 'errors' in result ? result.errors : {};
+  };
+  const db = { name: 'db', image: 'example/db:1' };
+  expect(problems(db)).toEqual({});
+  expect(
+    problems(db, {
+      name: 'main',
+      image: 'no-tag',
+      env: [{ name: '1', kind: 'plain', value: '' }],
+      port: 80,
+      healthPath: 'x',
+    }),
+  ).toEqual({
+    'spec.sidecars.1.name': en.invalid.containerName,
+    'spec.sidecars.1.image': en.invalid.image,
+    'spec.sidecars.1.env': en.invalid.env,
+    'spec.sidecars.1.healthPath': en.invalid.path,
+  });
+  expect(problems({ ...db, name: '' })).toEqual({ 'spec.sidecars.0.name': en.invalid.required });
+  expect(problems(db, db)).toEqual({ 'spec.sidecars': en.invalid.containers });
+  expect(problems({ ...db, healthPath: '/' })).toEqual({ 'spec.sidecars': en.invalid.containers });
+});
+
+test('a container comes out of the form as it went in', () => {
+  const stored = {
+    name: 'db',
+    image: 'example/db:1',
+    command: ['run', '--fast'],
+    env: [{ name: 'PASSWORD', kind: 'secret' as const, set: true }],
+    volumes: [{ host: 'db', container: '/data', readOnly: false }],
+    gpu: 'none' as const,
+    port: 5432,
+    healthPath: '/health',
+  };
+  expect(toSidecar(sidecarDraft(stored))).toEqual({ ...stored, env: [{ name: 'PASSWORD', kind: 'secret' }] });
+  // What was left empty is not sent at all.
+  expect(toSidecar({ ...sidecarDraft(), name: ' web ', image: ' example/web:1 ' })).toEqual({
+    name: 'web',
+    image: 'example/web:1',
+    env: [],
+    volumes: [],
+    gpu: 'none',
+  });
+});
+
+test('with a new name, a container needs its secrets again', () => {
+  const draft = sidecarDraft({
+    name: 'db',
+    image: 'example/db:1',
+    env: [{ name: 'PASSWORD', kind: 'secret', set: true }],
+    volumes: [],
+    gpu: 'none',
+  });
+  const [row] = draft.env;
+  expect(sidecarProblems(draft, en)).toEqual({});
+  expect(sidecarProblems({ ...draft, name: 'database' }, en)).toEqual({ [row?.key ?? '']: en.invalid.secretMoved });
+  expect(
+    sidecarProblems({ ...draft, name: 'database', env: draft.env.map((e) => ({ ...e, value: 'x' })) }, en),
+  ).toEqual({});
+});
+
+test('a registry is a host name, and a repository a complete address', () => {
+  const sign = (host: string) => validate(RegistryInput, { host, username: 'me', password: 'x' }, en);
+  expect(sign('https://ghcr.io')).toEqual({ errors: { host: en.invalid.registry } });
+  expect(sign('')).toEqual({ errors: { host: en.invalid.required } });
+  expect(sign(' GHCR.io ')).toMatchObject({ data: { host: 'ghcr.io' } });
+  expect(validate(GitBuildInput, { image: 'tool', git: 'github.com/name/tool' }, en)).toEqual({
+    errors: { image: en.invalid.image, git: en.invalid.url },
+  });
 });

@@ -14,20 +14,22 @@ For AI programs, also choose the GPU access, mount the folder `models`, and tick
 
 ## All fields
 
-| Field                        | Meaning                                                                                                             |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| Image                        | Needs a tag or digest, so a pod does not change unnoticed                                                           |
-| Program                      | Tells Podkiln how to see whether the program is ready and working, see [Programs](#programs)                        |
-| Memory needed                | Without models. The size of the models is added.                                                                    |
-| GPU access                   | None, AMD with Vulkan, AMD with ROCm, or NVIDIA                                                                     |
-| Variables                    | Settings of the program, see [Variables](#variables)                                                                |
-| Ports                        | Apps are connected to the first port. With **Has a web page** on the first port, the pod gets its own port outside. |
-| Folders                      | What the program may use on the server, see [Folders](#folders)                                                     |
-| Command                      | Replaces the command of the image, one field per argument                                                           |
-| Models the template can load | Kinds of models that a pod may choose                                                                               |
-| Path for the ready check     | For **Any program**: a path that answers once the program is ready                                                  |
-| Give up starting after       | 600 seconds by default. Large models from a slow disk need more.                                                    |
-| Time to shut down            | 15 seconds by default. After that the container is killed.                                                          |
+| Field                        | Meaning                                                                                                                  |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Image                        | Needs a tag or digest, so a pod does not change unnoticed. It can also be one you [built or loaded yourself](images.md). |
+| Program                      | Tells Podkiln how to see whether the program is ready and working, see [Programs](#programs)                             |
+| Memory needed                | Without models. The size of the models is added.                                                                         |
+| GPU access                   | None, AMD with Vulkan, AMD with ROCm, or NVIDIA                                                                          |
+| Variables                    | Settings of the program, see [Variables](#variables)                                                                     |
+| Ports                        | Apps are connected to the first port. With **Has a web page** on the first port, the pod gets its own port outside.      |
+| Folders                      | What the program may use on the server, see [Folders](#folders)                                                          |
+| Command                      | Replaces the command of the image, one field per argument                                                                |
+| More containers              | Containers that run next to the program, such as a database, see [More containers](#more-containers)                     |
+| Recognizing work             | The processor load from which the pod counts as working, see [Programs](#programs)                                       |
+| Models the template can load | Kinds of models that a pod may choose                                                                                    |
+| Path for the ready check     | For **Any program**: a path that answers once the program is ready                                                       |
+| Give up starting after       | 600 seconds by default. Large models from a slow disk need more.                                                         |
+| Time to shut down            | 15 seconds by default. After that the container is killed.                                                               |
 
 ## Example: KoboldCpp
 
@@ -81,6 +83,26 @@ Host folders are relative to the data folder. `models` is the shared model folde
 
 Everything a program writes outside its folders and volumes is lost when the pod stops. The folders of a template are the same for all its pods; for files of a single pod, use a [volume](volumes.md).
 
+## More containers
+
+Some programs need another one next to them, for example a database. Under **Advanced** you can add up to eight containers, each with its own image, variables, folders and command.
+
+- They start before the program. With **Port to wait for**, the program only starts once that port is open.
+- All containers of a pod reach each other at `127.0.0.1`, as if they ran on one machine. Two of them can therefore not listen on the same port.
+- **Memory needed** is meant for all of them together.
+- They start and stop together. If one ends, the whole pod stops with an error, so containers that do one task and then end do not fit here.
+
+An example for a database:
+
+| Field            | Value                           |
+| ---------------- | ------------------------------- |
+| Name             | `db`                            |
+| Image            | `postgres:<version>`            |
+| Variables        | `POSTGRES_PASSWORD` as a secret |
+| Port to wait for | `5432`                          |
+
+The program then finds the database at `127.0.0.1:5432`. To keep its data, give the pod a [volume](volumes.md#using-a-volume-in-a-pod) and choose the container `db` for it.
+
 ## Programs
 
 The field **Program** tells Podkiln how to see whether a pod is loaded and whether it works.
@@ -93,9 +115,13 @@ The field **Program** tells Podkiln how to see whether a pod is loaded and wheth
 
 Without a path for the ready check, **Any program** counts as ready as soon as its start page answers.
 
+If a pod itself sends a request through Podkiln, for example to a language model behind an app, it counts as working until the answer is complete.
+
+Some programs also work without any request, for example a simulation. For them, enter a processor load under **Recognizing work**. From this share of all processors on, the pod counts as working. Begin with a low value and watch in the list whether the pod is shown as **Working** at the right times.
+
 ## Export and import
 
-**Export** saves a template as a file without its secrets, and **Import** reads such a file. Before anything is saved, Podkiln shows the image, folders and devices. Import only what you trust.
+**Export** saves a template as a file without its secrets, and **Import** reads such a file. Before anything is saved, Podkiln shows the images, folders and devices. Import only what you trust.
 
 ## Changing a template
 

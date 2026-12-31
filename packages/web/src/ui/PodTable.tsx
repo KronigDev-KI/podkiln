@@ -9,10 +9,10 @@ import { useAppState } from './state.tsx';
 /** Pod ports speak what the dashboard speaks: compose.https.yml puts both behind HTTPS. */
 const podUrl = (port: number) => `${location.protocol}//${location.hostname}:${port}/`;
 
-/** Leads to the web page of the program. Only while the pod runs, because a visit does not start it. */
+/** Leads to the web page of the program: while it runs, and before that if a visit starts it. */
 export function OpenPage({ pod, small = false }: { pod: PodView; small?: boolean }) {
   const { t } = useI18n();
-  if (pod.port === null || pod.state !== 'ready') return null;
+  if (pod.port === null || (pod.state !== 'ready' && !pod.wakeOnVisit)) return null;
   const url = podUrl(pod.port);
   return (
     <a

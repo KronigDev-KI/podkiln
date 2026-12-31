@@ -22,11 +22,13 @@ Alles, was dahinter steht, geht unverändert an den gewählten Pod, auch Streami
 
 ## 2. Der Port eines Pods
 
-Für Webseiten wie die von ComfyUI. Jeder Pod mit Webseite hat einen eigenen Port. Er akzeptiert den Browser, der in der Oberfläche angemeldet ist, oder einen API-Schlüssel als `Authorization: Bearer <Schlüssel>`. Ein Besuch startet den Pod nicht.
+Für Webseiten wie die von ComfyUI. Jeder Pod mit Webseite hat einen eigenen Port. Er akzeptiert den Browser, der in der Oberfläche angemeldet ist, oder einen API-Schlüssel als `Authorization: Bearer <Schlüssel>`. Mit **Seite ohne Podkiln-Anmeldung** im Formular des Pods verlangt er keins von beidem.
+
+Ist der Pod aus, startet ihn nur ein Mensch, der die Seite im Browser aufruft, und auch das nur, wenn der Pod es [erlaubt](pods.md#die-webseite-des-pods-öffnen). Ein Programm bekommt `503` mit `pod_asleep`. Um einen Pod aus einem Programm zu starten, nimmst du die Adresse einer App oder die Steuer-API.
 
 ## 3. Die Steuer-API
 
-Für Programme, die das Modell selbst auswählen. Leg unter **Einstellungen → API-Schlüssel** einen Schlüssel an. Ein Schlüssel für eine App sieht nur diese App; die Pods der anderen erscheinen als belegter Speicher ohne Namen. Ein Schlüssel für alles darf auch Templates, Pods, Volumes und Modelle verwalten.
+Für Programme, die das Modell selbst auswählen. Leg unter **Einstellungen → API-Schlüssel** einen Schlüssel an. Ein Schlüssel für eine App sieht nur diese App; die Pods der anderen erscheinen als belegter Speicher ohne Namen. Ein Schlüssel für alles darf auch Templates, Pods, Volumes, Images und Modelle verwalten.
 
 ```bash
 export PODKILN=http://<Rechner>:7070/api/v1

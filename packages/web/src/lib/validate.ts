@@ -23,16 +23,21 @@ export function validate<T>(schema: Schema<T>, value: unknown, t: Messages): { d
     const i = t.invalid;
     let text = i.generic;
     if (path.includes('env')) text = i.env;
+    else if (field === 'sidecars') text = i.containers;
     // The list itself is wrong only when two volumes want the same place.
     else if (field === 'volumes') text = i.mountTwice;
     else if (input === '' || input === null || input === undefined) text = i.required;
     else if (field === 'image') text = i.image;
     else if (field === 'slug') text = i.slug;
-    else if (field === 'webhookUrl') text = i.url;
+    else if (field === 'webhookUrl' || field === 'git') text = i.url;
+    else if (field === 'host' && path.length === 1) text = i.registry;
+    else if (field === 'name' && path.includes('sidecars')) text = i.containerName;
     // Pods and templates have other rules for the same name.
     else if (path[0] === 'volumes' && field === 'container') text = i.mount;
     else if (field === 'healthPath' || (field === 'container' && typeof input === 'string')) text = i.path;
-    errors[path.includes('env') ? 'env' : path.join('.')] ??= text;
+    // All variables of one container share a place, and those of the program itself are simply "env".
+    const env = path.includes('sidecars') ? path.slice(0, path.indexOf('env') + 1).join('.') : 'env';
+    errors[path.includes('env') ? env : path.join('.')] ??= text;
   }
   return { errors };
 }

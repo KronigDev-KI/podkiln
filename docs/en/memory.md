@@ -19,7 +19,7 @@ A pod that needs more than all pods together can have does not start. The error 
 
 ## The three rules
 
-They apply when an app wants to start a pod and the memory is short. Set the rule for everything in the settings, or per app.
+They apply when an app wants to start a pod and the memory is short. Set the rule for everything in the settings, or per app. The rule in the settings also applies when somebody [opens the page](pods.md#opening-its-web-page) of a pod that is off, and when pods come back after a restart of the server.
 
 | Rule                      | What happens                                                                                                  |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------- |

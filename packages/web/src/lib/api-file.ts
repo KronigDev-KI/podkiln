@@ -97,6 +97,7 @@ export function apiFile({ doc, guide, origin, date, t, words, only }: Input): st
       ...(e.params.length ? [`${r.path}:`, params(e.params)] : []),
       ...(e.query.length ? [`${r.query}:`, params(e.query)] : []),
       ...(e.body ? [`${r.body}:${e.bodyOptional ? ` ${r.bodyOptional}` : ''}`, fields(e.body)] : []),
+      ...(e.upload ? [`${r.body}: ${r.bodyFile} ${words(e.upload.description)}.`] : []),
       `${r.example}:`,
       block('bash', code('curl', e, url, sent)),
       `${r.answer} ${e.status}:${e.stream ? ` ${r.stream}` : ''}${e.answer?.items ? ` ${r.list}` : ''}${e.answer ? '' : ` ${r.empty}`}`,

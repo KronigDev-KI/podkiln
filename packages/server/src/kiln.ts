@@ -12,8 +12,10 @@ import type { ModelStore } from './models/types.ts';
 import type { ResolvedPod, Runtime } from './runtime/types.ts';
 import { AppService } from './services/apps.ts';
 import { AuditLog } from './services/audit.ts';
+import { ImageService } from './services/images.ts';
 import { ModelService } from './services/models.ts';
 import { PodService } from './services/pods.ts';
+import { RegistryService } from './services/registries.ts';
 import { SettingsService } from './services/settings.ts';
 import { TemplateService } from './services/templates.ts';
 import { VolumeService } from './services/volumes.ts';
@@ -45,6 +47,8 @@ export async function createKiln(o: KilnOptions) {
   const volumes = new VolumeService(o.db, o.mountRoots, o.runtime, now);
   const apps = new AppService(o.db, o.secretKey);
   const models = new ModelService({ db: o.db, store: o.store, key: o.secretKey, events });
+  const registries = new RegistryService(o.db, o.secretKey, o.runtime);
+  const images = new ImageService({ db: o.db, runtime: o.runtime, registries, events });
   const coordinator = new Coordinator({
     db: o.db,
     runtime: o.runtime,
@@ -56,6 +60,7 @@ export async function createKiln(o: KilnOptions) {
     activity,
     events,
     adapterFor,
+    authFor: (image) => registries.authFor(image),
     now,
     readyPollMs: o.readyPollMs ?? 500,
     onAsk: (r) =>
@@ -107,6 +112,8 @@ export async function createKiln(o: KilnOptions) {
     volumes,
     apps,
     models,
+    registries,
+    images,
     coordinator,
     adapterFor,
     history,
@@ -115,6 +122,7 @@ export async function createKiln(o: KilnOptions) {
     /** Starts the regular work. Tests drive it by hand instead. */
     start() {
       coordinator.start();
+      void coordinator.resume();
       void models.start().catch((e) => console.error('looking for models failed:', e.message));
       every(2000, 'reading the machine', sample);
       void tidy().catch((e) => console.error('tidying up failed:', e.message));
@@ -123,6 +131,7 @@ export async function createKiln(o: KilnOptions) {
     async close() {
       timers.forEach(clearInterval);
       await models.close();
+      await images.close();
       await coordinator.close();
     },
   };

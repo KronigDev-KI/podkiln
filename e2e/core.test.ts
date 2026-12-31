@@ -82,6 +82,7 @@ test('from first start to switching between two pods, and all of it survives a r
   expect(before).toContain(`pod.stop ${writer}`);
   expect(before).toContain(`pod.start ${painter}`);
 
+  await api('PATCH', `/admin/pods/${painter}`, { autoStart: true });
   await compose('restart', 'podkiln');
   await compose('up', '-d', '--wait');
   expect((await api('GET', '/auth/status')).body).toEqual({ setUp: true, signedIn: true });
@@ -91,5 +92,9 @@ test('from first start to switching between two pods, and all of it survives a r
     'Writer',
   ]);
   expect(await audit()).toEqual(expect.arrayContaining(before));
+  // What ran before comes back by itself, if its owner wants that.
+  await expect.poll(() => state(painter), { timeout: 20_000 }).toBe('ready');
+  expect((await api('POST', `/admin/pods/${painter}/stop`)).status).toBeLessThan(300);
+  await expect.poll(() => state(painter), { timeout: 20_000 }).toBe('stopped');
   expect((await generate()).status).toBe(200);
 });

@@ -57,7 +57,9 @@ describe('volumes', () => {
     const template = (await s.admin('POST', '/templates', { name: 'Tool', spec: spec() })).body;
     const use = (container: string) => [{ volumeId: id, container }];
     const pod = await s.admin('POST', '/pods', { name: 'a', templateId: template.id, volumes: use('/data') });
-    expect(pod.body.volumes).toEqual([{ volumeId: id, name: 'Talk', container: '/data', readOnly: false }]);
+    expect(pod.body.volumes).toEqual([
+      { volumeId: id, name: 'Talk', container: '/data', readOnly: false, sidecar: null },
+    ]);
     const at = `/pods/${pod.body.id}/volumes`;
     expect((await s.admin('PUT', at, { volumes: use('/srv/files') })).body.volumes[0].container).toBe('/srv/files');
     for (const bad of ['', 'data', '/', '//', '/a/../b', '/a/..', '/proc', '/proc/1', '/dev/', '/a:b'])

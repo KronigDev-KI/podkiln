@@ -276,7 +276,7 @@ describe('pod ports', () => {
     await expect(talk(`${base.replace('http', 'ws')}/e/wrong/ws`)).rejects.toThrow(/404/);
   });
 
-  test('open and close with their pods; a stopped pod is not started by a visit', async () => {
+  test('open and close with their pods', async () => {
     const id = await s.k.pod('a', 1000);
     await s.ports.sync();
     const { port } = await s.k.pods.get(id);

@@ -34,6 +34,17 @@ const doc: OpenApi = {
         'x-error-codes': ['too_large'],
       },
     },
+    '/api/admin/images/import': {
+      post: {
+        tags: ['images'],
+        summary: 'Load images',
+        security: [{ key: [] }],
+        requestBody: {
+          content: { 'application/x-tar': { schema: { ...text, format: 'binary', description: 'Archive' } } },
+        },
+        responses: { '201': json({ type: 'object', properties: { images: { type: 'array', items: text } } }) },
+      },
+    },
   },
 };
 const only: ExportedApp = {
@@ -56,6 +67,7 @@ describe.each([
     expect(file).toContain('- `pod` (string): Pod to start');
     expect(file).toContain('curl -X POST "https://pod.example/api/v1/apps/<slug>/activate"');
     expect(file).toContain(`- \`too_large\` (413): ${t.errors.too_large}`);
+    expect(file).toContain(`${t.reference.body}: ${t.reference.bodyFile} Archive.`);
     expect(file).toContain('1.2.3');
   });
 

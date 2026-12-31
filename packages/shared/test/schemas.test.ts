@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { exportTemplate, PodkilnError, renderEnv, renderText, TemplateSpec } from '../src/index.ts';
+import { exportTemplate, PodkilnError, registryOf, renderEnv, renderText, TemplateSpec } from '../src/index.ts';
 
 const base = { image: 'ghcr.io/acme/tool:1.2.3', adapter: 'generic', ports: [{ container: 8080 }] };
 
@@ -84,4 +84,34 @@ test('errors serialize to the public shape', () => {
   expect(new PodkilnError('pod_not_found', 'No such pod', { id: 'x' }).toJSON()).toEqual({
     error: { code: 'pod_not_found', message: 'No such pod', details: { id: 'x' } },
   });
+});
+
+describe('sidecars', () => {
+  const parse = (...sidecars: object[]) => TemplateSpec.safeParse({ ...base, sidecars }).success;
+  const db = { name: 'db', image: 'example/db:1' };
+  test('need a name of their own, and a port for their health path', () => {
+    expect(parse(db, { ...db, name: 'cache' })).toBe(true);
+    expect(parse(db, db)).toBe(false);
+    for (const name of ['main', 'Db', '-db', 'db_1', '', 'x'.repeat(33)])
+      expect(parse({ ...db, name }), name).toBe(false);
+    expect(parse({ ...db, healthPath: '/ok' })).toBe(false);
+    expect(parse({ ...db, healthPath: '/ok', port: 80 })).toBe(true);
+  });
+  test('leave no secret value in an export', () => {
+    const env = [{ name: 'KEY', value: 'hush', kind: 'secret' }];
+    const out = exportTemplate('Tool', TemplateSpec.parse({ ...base, env, sidecars: [{ ...db, env }] }));
+    expect(JSON.stringify(out)).not.toContain('hush');
+    expect(out.spec.sidecars[0]?.env).toEqual([{ name: 'KEY', kind: 'secret' }]);
+  });
+});
+
+test.each([
+  ['tool:1', 'docker.io'],
+  ['me/tool:1', 'docker.io'],
+  ['index.docker.io/me/tool:1', 'docker.io'],
+  ['ghcr.io/me/tool:1', 'ghcr.io'],
+  ['localhost/tool:1', 'localhost'],
+  ['10.0.0.5:5000/a/b/tool:1', '10.0.0.5:5000'],
+])('%s comes from %s', (image, host) => {
+  expect(registryOf(image)).toBe(host);
 });

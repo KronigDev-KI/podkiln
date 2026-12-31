@@ -20,7 +20,7 @@ Daneben stehen Auslastung, Temperatur, Leistung und freier Plattenplatz, dazu ei
 
 ## Einzelheiten zu einem Pod
 
-Klick auf den Namen eines Pods. Die Seitenleiste zeigt **Details**, **Logs** und **Umgebung**, also seine eigenen Variablen. **Öffnen** führt zur Webseite des Programms, falls es eine hat. Im Menü mit den drei Punkten stehen **Änderungen am Template übernehmen** und **Löschen**. Für beides muss der Pod gestoppt sein.
+Klick auf den Namen eines Pods. Die Seitenleiste zeigt **Details**, **Logs**, eine [**Konsole**](pods.md#befehle-ausführen) für Befehle und **Umgebung**, also seine eigenen Variablen. **Öffnen** führt zur Webseite des Programms, falls es eine hat. Es steht auch an einem Pod, der aus ist, wenn der Aufruf der Seite ihn startet. Im Menü mit den drei Punkten stehen **Änderungen am Template übernehmen** und **Löschen**. Für beides muss der Pod gestoppt sein.
 
 ## Suche
 
@@ -32,7 +32,7 @@ Braucht ein Start Speicher, den andere benutzen, fragt Podkiln dich unter Umstä
 
 ## Aktivität
 
-**Aktivität** listet jeden Start, Stopp und Fehlschlag auf, mit Auslöser und Grund. Die Einträge bleiben ein Jahr lang erhalten.
+**Aktivität** listet jeden Start, Stopp und Fehlschlag auf, mit Auslöser und Grund, und wann jemand einen Befehl in einem Pod ausgeführt hat. Die Einträge bleiben ein Jahr lang erhalten.
 
 ## Auf dem Handy
 

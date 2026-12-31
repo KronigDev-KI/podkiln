@@ -14,7 +14,7 @@ To make a pod directly for an app, open the app and choose **New pod** there. Th
 
 A pod that works right now stops only after you confirm it, because its current work is lost.
 
-Pods also start by themselves when a request arrives at the address of an [app](apps.md#start-on-demand).
+Pods also start by themselves when a request arrives at the address of an [app](apps.md#start-on-demand), or when somebody opens their [web page](#opening-its-web-page).
 
 ## Memory needed
 
@@ -43,7 +43,11 @@ A pod runs until somebody stops it or another pod needs its memory. To keep it r
 - **Protect this pod.** Then no app can stop it. An app with several pods cannot switch away from a protected one by itself either, if both do not fit at the same time.
 - **Counts as unused after 10080 minutes** (7 days). Other apps then only get the memory after a week without use. The app of this pod can still switch between its own pods.
 
-After a restart of the server all pods are off. The first request to the app starts the pod again.
+## After a restart of the server
+
+A restart of the server ends all pods. With **Start again after a restart of the server** in the form of the pod, it comes back by itself if it was running before. A pod that was off stays off, no matter whether you stopped it or it made room for another one. If not all of them fit, the [usual rule](memory.md#the-three-rules) decides.
+
+Without this setting, the first request to the app or the next visit to the page starts the pod.
 
 ## Changing models and variables
 
@@ -55,11 +59,37 @@ What a program saves in its container is lost when the pod stops. To keep it, ch
 
 ## Logs
 
-The tab **Logs** in the details shows what the program writes. When a start fails, the log stays until the next start, so you can read the reason.
+The tab **Logs** in the details shows what the program writes. When a start fails, the log stays until the next start, so you can read the reason. If the pod has [several containers](templates.md#more-containers), choose above the log which one you want to see.
+
+## Running commands
+
+The tab **Console** runs commands in the running pod, for example `ls /data`. The output appears once a command has ended.
+
+- Every command gets a new shell. `cd` therefore only lasts for one line: `cd /data && ls`.
+- Programs that ask for input do not work.
+- After a minute Podkiln stops waiting. The command goes on in the container.
+- The image has to contain `/bin/sh`. Very small images sometimes leave it out.
+- What a command changes outside of folders and volumes is gone when the pod stops.
+
+A program can do the same with a [key for everything](api.md#3-the-control-api). The answer comes when the command has ended, with its output and `exitCode`:
+
+```bash
+curl -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"command":["ls","-la","/data"]}' http://<machine>:7070/api/admin/pods/<id>/exec
+```
 
 ## Opening its web page
 
-If the template says that the first port has a web page, the pod gets its own port on the server, and **Open** leads there. The button is next to every running pod in the list and in the overview, and in the details of the pod. The page works for the browser that is signed in to Podkiln, or with an API key. Opening it does not start the pod.
+If the template says that the first port has a web page, the pod gets its own port on the server, and **Open** leads there. The button is next to the pod in the list and in the overview, and in its details. Under **Start and access** in the form of the pod you decide how the page behaves, also while the pod runs:
+
+| Setting                         | Effect                                                                                                                                                                            |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Opening the page starts the pod | On by default. A waiting page appears until the pod is ready, then the program. If it is off, the page only says that the pod is not running.                                     |
+| Page without the Podkiln login  | Off by default. The page then works for the browser that is signed in to Podkiln, or with an API key. If it is on, everyone who reaches the address gets straight to the program. |
+
+Only a person who opens the page in a browser starts the pod. Requests of programs and a page that was left open do not. If the memory is short, the [rule in the settings](memory.md#the-three-rules) applies.
+
+> Without the Podkiln login, everyone in your network can use the program and, if a visit starts it, also start the pod. Choose this only for programs that have a login of their own.
 
 ## Deleting a pod
 

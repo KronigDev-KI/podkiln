@@ -17,6 +17,7 @@ Stoppe den Pod und wähle **Bearbeiten**. Unter **Volumes** wählst du **Volume 
 
 - Mit **Nur lesen** kann das Programm die Dateien lesen, aber nicht ändern.
 - Ein Pod kann mehrere Volumes benutzen, jedes unter einem eigenen Pfad.
+- Hat der Pod [mehrere Container](templates.md#weitere-container), wählst du, welcher das Volume bekommt.
 - Mehrere Pods können dasselbe Volume benutzen. Ändern zwei Programme gleichzeitig dieselben Dateien, können diese kaputtgehen. Prüfe vorher, ob die Programme dafür gemacht sind.
 - Pfade wie `/proc`, `/sys` und `/dev` gehören dem System und gehen nicht.
 
@@ -60,5 +61,7 @@ curl -X PUT -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" 
 # Alle Volumes mit Größe und Pods
 curl -H "Authorization: Bearer $KEY" $ADMIN/volumes
 ```
+
+Für einen anderen Container des Pods gibst du im Eintrag dessen Namen mit an, zum Beispiel `"sidecar":"db"`.
 
 `DELETE /volumes/<id>` entfernt ein Volume mit allen Dateien und antwortet mit `volume_in_use`, solange ein Pod es benutzt.

@@ -20,6 +20,10 @@
 
 An access token for models that require an account. Podkiln stores it encrypted, never shows it again and sends it only to Hugging Face.
 
+## Registries
+
+Sign-ins for private images. Podkiln stores the password encrypted, never shows it again and sends it only to its own registry. [Private images](images.md#private-images) explains what to enter.
+
 ## API keys
 
 Programs use keys to call the [API](api.md).

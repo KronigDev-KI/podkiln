@@ -28,14 +28,39 @@ export async function request(path: string, init: RequestInit = {}): Promise<Res
     throw new ApiError('offline', 0);
   });
   if (res.ok) return res;
-  const body = (await res.json().catch(() => null)) as {
-    error?: { code: Code; details?: Record<string, unknown> };
-  } | null;
-  // Something in front of Podkiln answers without our error format.
-  const code = body?.error?.code ?? (res.status >= 502 ? 'offline' : 'internal');
-  if (res.status === 401 && code === 'unauthorized') onSignedOut();
-  throw new ApiError(code, res.status, body?.error?.details);
+  throw refused(res.status, await res.json().catch(() => null));
 }
+
+type ErrorBody = { error?: { code: Code; details?: Record<string, unknown> } } | null;
+function refused(status: number, body: ErrorBody): ApiError {
+  // Something in front of Podkiln answers without our error format.
+  const code = body?.error?.code ?? (status >= 502 ? 'offline' : 'internal');
+  if (status === 401 && code === 'unauthorized') onSignedOut();
+  return new ApiError(code, status, body?.error?.details);
+}
+
+/** Sends a file and tells which share of it arrived, which `fetch` cannot. */
+export const upload = <T>(path: string, file: Blob, onSent: (share: number) => void, signal: AbortSignal) =>
+  new Promise<T>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `/api${path}`);
+    xhr.setRequestHeader('content-type', 'application/x-tar');
+    xhr.upload.onprogress = (e) => onSent(e.loaded / (e.total || 1));
+    xhr.onerror = () => reject(new ApiError('offline', 0));
+    xhr.onabort = () => reject(signal.reason);
+    xhr.onload = () => {
+      let body: unknown = null;
+      try {
+        body = JSON.parse(xhr.responseText);
+      } catch {
+        // Not from Podkiln itself.
+      }
+      if (xhr.status >= 200 && xhr.status < 300) resolve(body as T);
+      else reject(refused(xhr.status, body as ErrorBody));
+    };
+    signal.addEventListener('abort', () => xhr.abort());
+    xhr.send(file);
+  });
 
 async function send<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await request(path, {

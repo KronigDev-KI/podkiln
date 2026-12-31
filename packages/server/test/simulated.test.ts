@@ -20,6 +20,7 @@ const pod = (over: Partial<ResolvedPod> = {}): ResolvedPod => ({
   models: [{ role: 'text', name: 'tiny' }],
   memoryMB: 40_000,
   graceSec: 0,
+  sidecars: [],
   startTimeoutSec: 5,
   ...over,
 });
@@ -62,14 +63,14 @@ test('can crash a pod', async () => {
   rt.onExit((...a) => exits.push(a));
   await rt.start(pod());
   rt.crash('p1', 137);
-  expect(exits).toEqual([['p1', 137]]);
+  expect(exits).toEqual([['p1', 137, undefined]]);
   expect((await rt.list())[0]).toMatchObject({ podId: 'p1', running: false });
 });
 
 test('a followed log stays open until the pod stops', async () => {
   const sim = new SimulatedRuntime({ totalMB: 1000, loadMs: 0 });
   const id = randomUUID();
-  await sim.start({ id, name: 'a', image: 'example/tool:1', models: [], adapter: 'generic', memoryMB: 1 } as never);
+  await sim.start(pod({ id }));
   const lines: string[] = [];
   let over = false;
   const reading = (async () => {

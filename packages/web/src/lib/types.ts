@@ -1,5 +1,6 @@
 import type {
   AdapterName,
+  BuildState,
   DownloadState,
   EnvVar,
   ErrorCode,
@@ -8,11 +9,13 @@ import type {
   PodVolume,
   Policy,
   RequestState,
+  SidecarSpec,
   TemplateSpec,
 } from '@podkiln/shared';
 
 /** What the server answers. */
 export type MaskedEnvVar = EnvVar & { set?: boolean };
+export type Sidecar = Omit<SidecarSpec, 'env'> & { env: MaskedEnvVar[] };
 export type Pod = {
   id: string;
   name: string;
@@ -24,6 +27,9 @@ export type Pod = {
   idleLimitSec: number;
   idleStopSec: number | null;
   manualMB: number | null;
+  autoStart: boolean;
+  wakeOnVisit: boolean;
+  openAccess: boolean;
   startedAt: string | null;
   createdAt: string;
   need: { mb: number; source: 'manual' | 'measured' | 'estimate' };
@@ -33,7 +39,13 @@ export type Pod = {
   env: MaskedEnvVar[];
   models: { id: string; role: ModelRole; name: string }[];
   /** What the pod took over from its template. */
-  template: { env: MaskedEnvVar[]; modelRoles: ModelRole[]; memoryMB: number; volumes: TemplateSpec['volumes'] };
+  template: {
+    env: MaskedEnvVar[];
+    modelRoles: ModelRole[];
+    memoryMB: number;
+    volumes: TemplateSpec['volumes'];
+    sidecars: Sidecar[];
+  };
   volumes: (PodVolume & { name: string })[];
 };
 export type Volume = {
@@ -58,7 +70,7 @@ export type App = {
 export type Template = {
   id: string;
   name: string;
-  spec: Omit<TemplateSpec, 'env'> & { env: MaskedEnvVar[] };
+  spec: Omit<TemplateSpec, 'env' | 'sidecars'> & { env: MaskedEnvVar[]; sidecars: Sidecar[] };
 };
 export type Sample = {
   memory: {
@@ -100,7 +112,7 @@ export type AuditEntry = {
   podId: string | null;
   podName: string | null;
   appName: string | null;
-  detail: { madeRoomFor?: string; idle?: boolean; code?: ErrorCode };
+  detail: { madeRoomFor?: string; idle?: boolean; code?: ErrorCode; container?: string };
 };
 export type Model = {
   id: string;
@@ -131,6 +143,29 @@ export type ModelOverview = {
   space: { freeBytes: number; totalBytes: number } | null;
   hasToken: boolean;
 };
+export type Image = {
+  id: string;
+  /** With its tag. */
+  name: string;
+  sizeBytes: number;
+  createdAt: string;
+  pods: { id: string; name: string }[];
+  templates: { id: string; name: string }[];
+};
+export type Build = {
+  id: string;
+  image: string;
+  /** Null for files that were sent. */
+  source: string | null;
+  state: BuildState;
+  error: string | null;
+  startedAt: string;
+  endedAt: string | null;
+};
+export type ImageOverview = { images: Image[]; builds: Build[] };
+export type Registry = { id: string; host: string; username: string };
+/** Without an exit code, the command was still running when the time was up. */
+export type ExecResult = { exitCode: number | null; output: string; truncated: boolean };
 export type ApiKey = {
   id: string;
   name: string;

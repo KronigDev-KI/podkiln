@@ -9,11 +9,13 @@ import type {
   App,
   AuditEntry,
   Host,
+  ImageOverview,
   LivePod,
   MetricPoint,
   ModelOverview,
   Pod,
   Range,
+  Registry,
   Sample,
   StartRequest,
   Template,
@@ -25,6 +27,10 @@ export const useApps = () => useQuery({ queryKey: ['apps'], queryFn: () => api.g
 export const useTemplates = () =>
   useQuery({ queryKey: ['templates'], queryFn: () => api.get<Template[]>('/admin/templates') });
 export const useVolumes = () => useQuery({ queryKey: ['volumes'], queryFn: () => api.get<Volume[]>('/admin/volumes') });
+export const useImages = () =>
+  useQuery({ queryKey: ['images'], queryFn: () => api.get<ImageOverview>('/admin/images') });
+export const useRegistries = () =>
+  useQuery({ queryKey: ['registries'], queryFn: () => api.get<Registry[]>('/admin/registries') });
 /** Kept only by events, never asked for. */
 const TOLD = { enabled: false, staleTime: Number.POSITIVE_INFINITY };
 
@@ -183,6 +189,8 @@ export function useLiveEvents(onPull: (podId: string, percent: number | null) =>
           onPull(event.podId, event.percent);
         } else if (event.type === 'models') {
           void refresh(client, ['models', 'pods']);
+        } else if (event.type === 'images') {
+          void refresh(client, ['images']);
         } else if (event.type === 'download') {
           const { downloadId, type: _, ...now } = event;
           client.setQueryData<Progress>(['progress'], (old) => ({ ...old, [downloadId]: { ...now, at: Date.now() } }));

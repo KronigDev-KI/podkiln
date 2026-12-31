@@ -54,7 +54,7 @@ Mit einem Runner von GitHub auf deinem Server aktualisiert sich Podkiln nach jed
    cd /opt/actions-runner && sudo ./svc.sh stop && sudo ./svc.sh start
    ```
 
-5. **Einschalten.** Leg unter **Settings → Secrets and variables → Actions → Variables** die Variable `AUTO_DEPLOY` mit dem Wert `true` an. Bei jedem anderen Wert wird nichts installiert; die Tests laufen trotzdem.
+5. **Einschalten.** Leg unter **Settings → Secrets and variables → Actions → Variables** die Variable `AUTO_DEPLOY` mit dem Wert `true` an. Bei jedem anderen Wert wird nichts installiert; die Tests laufen trotzdem. Jeder Push auf `main` legt außerdem das fertige Image unter `ghcr.io/<owner>/podkiln` ab, mit seiner Version und als `latest`. Dein Server braucht es nicht, denn er baut sein eigenes.
 
 6. **Öffentliche Repositorys:** Verlange unter **Settings → Actions → General** eine Freigabe für alle externen Mitwirkenden. Sonst könnte ein Pull Request eigenen Code auf deinem Server ausführen. Lies die Workflow-Dateien eines Pull Requests, bevor du ihn freigibst.
 
@@ -66,7 +66,7 @@ Du brauchst drei Dinge: die Datenbank, `.env` und den Datenordner, in dem auch d
 docker compose exec -T db pg_dump -U podkiln podkiln > podkiln.sql
 ```
 
-Den Ordner `models` kannst du weglassen, wenn du die Modelle wieder laden kannst.
+Den Ordner `models` kannst du weglassen, wenn du die Modelle wieder laden kannst. [Images](images.md) sind nicht in der Sicherung. Die aus Registrys lädt Podkiln wieder, selbst gebaute oder geladene musst du neu hinzufügen.
 
 ## Eine Sicherung einspielen
 
@@ -80,4 +80,4 @@ docker compose up -d --build
 
 ## Nach einem Neustart des Servers
 
-Podkiln startet von selbst. Zuerst sind alle Pods aus; ein Pod startet, sobald du oder eine App ihn braucht.
+Podkiln startet von selbst und holt die Pods zurück, die vorher liefen und [wieder starten](pods.md#nach-einem-neustart-des-servers) sollen. Alle anderen bleiben aus, bis du, eine App oder ein Aufruf ihrer Seite sie startet.

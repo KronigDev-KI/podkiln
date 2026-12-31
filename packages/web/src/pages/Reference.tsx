@@ -280,6 +280,13 @@ function Operation({ entry, group }: { entry: Entry; group: string }) {
               <Props schema={entry.body} />
             </>,
           )}
+        {entry.upload &&
+          part(
+            r.body,
+            <p>
+              {r.bodyFile} {words(entry.upload.description)}.
+            </p>,
+          )}
         {part(
           `${r.answer} ${entry.status}`,
           entry.answer ? (
@@ -357,8 +364,11 @@ function Try({
   const [key, setKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
+  const [file, setFile] = useState<File | null>(null);
   const needsKey = entry.tag === 'control';
-  const ready = entry.params.every((p) => values[p.name]?.trim()) && (!needsKey || key.trim()) && valid;
+  const needed = [...entry.params, ...entry.query.filter((q) => q.required)];
+  const ready =
+    needed.every((p) => values[p.name]?.trim()) && (!needsKey || key.trim()) && valid && (!entry.upload || file);
   const send = async () => {
     setBusy(true);
     const since = performance.now();
@@ -369,8 +379,10 @@ function Try({
         headers: {
           ...(needsKey && { authorization: `Bearer ${key.trim()}` }),
           ...(entry.body && body.trim() && { 'content-type': 'application/json' }),
+          ...(entry.upload && { 'content-type': entry.upload.type }),
         },
         ...(entry.body && body.trim() && { body }),
+        ...(entry.upload && { body: file }),
       });
       const text = await res.text();
       let shown = text;
@@ -404,7 +416,7 @@ function Try({
           </Field>
         )}
         {[...entry.params, ...entry.query].map((q) => (
-          <Field key={q.name} label={q.in === 'query' ? `${q.name} (${t.common.optional})` : q.name}>
+          <Field key={q.name} label={q.required ? q.name : `${q.name} (${t.common.optional})`}>
             {(p) => (
               <input
                 {...p}
@@ -430,6 +442,11 @@ function Try({
                 onChange={(e) => onBody(e.target.value)}
               />
             )}
+          </Field>
+        )}
+        {entry.upload && (
+          <Field label={r.pick}>
+            {(p) => <input {...p} type="file" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />}
           </Field>
         )}
         <div className="row">

@@ -104,6 +104,9 @@ function PodForm({
   const [idle, setIdle] = useState<number | null>(pod?.idleLimitSec ?? 600);
   const [stopAfter, setStopAfter] = useState<number | null>(pod?.idleStopSec ?? 1800);
   const [autoStop, setAutoStop] = useState(Boolean(pod?.idleStopSec));
+  const [wake, setWake] = useState(pod?.wakeOnVisit ?? true);
+  const [open, setOpen] = useState(pod?.openAccess ?? false);
+  const [autoStart, setAutoStart] = useState(pod?.autoStart ?? false);
   const [errors, setErrors] = useState<Errors>({});
   const [busy, setBusy] = useState(false);
 
@@ -115,8 +118,15 @@ function PodForm({
   const estimate = (base?.memoryMB ?? 0) + Math.ceil((files * 1.08) / 1024 ** 2);
   const inherited = base?.env.filter((e) => !env.some((own) => own.name === e.name)) ?? [];
 
-  const taken = new Set(mounts.map((v) => mountPath(v.container)));
-  const folders = base?.volumes.filter((v) => !taken.has(mountPath(v.container))) ?? [];
+  const sidecars = base?.sidecars ?? [];
+  const hasPage = pod ? pod.port !== null : Boolean(template?.spec.ports.some((p) => p.web));
+  // Every container has its own folders, so the same path can be there more than once.
+  const place = (sidecar: string | null, container: string) => `${sidecar ?? ''}:${mountPath(container)}`;
+  const taken = new Set(mounts.map((v) => place(v.sidecar, v.container)));
+  const folders = [
+    ...(base?.volumes ?? []).map((v) => ({ ...v, sidecar: null as string | null })),
+    ...sidecars.flatMap((c) => c.volumes.map((v) => ({ ...v, sidecar: c.name }))),
+  ].filter((v) => !taken.has(place(v.sidecar, v.container)));
   const wanted = mounts.map(({ key: _, ...v }) => v);
   const change = (next: typeof mounts) => {
     setMounts(next);
@@ -124,11 +134,11 @@ function PodForm({
   };
   const add = (volumeId: string) => {
     // A folder of the template is what a volume most often takes over.
-    const container = folders.find((v) => !v.readOnly && v.host !== 'models')?.container ?? '/data';
-    change([
-      ...mounts,
-      { key: crypto.randomUUID(), volumeId, container: taken.has(container) ? '' : container, readOnly: false },
-    ]);
+    const { sidecar, container } = folders.find((v) => !v.readOnly && v.host !== 'models') ?? {
+      sidecar: null,
+      container: taken.has(place(null, '/data')) ? '' : '/data',
+    };
+    change([...mounts, { key: crypto.randomUUID(), volumeId, container, readOnly: false, sidecar }]);
   };
 
   const save = async () => {
@@ -138,6 +148,9 @@ function PodForm({
       idleLimitSec: idle ?? Number.NaN,
       idleStopSec: autoStop ? (stopAfter ?? Number.NaN) : null,
       manualMB: manual ? (mb ?? Number.NaN) : null,
+      autoStart,
+      wakeOnVisit: wake,
+      openAccess: open,
     };
     // The template of an existing pod may be gone; it is not sent then.
     const known = templateId || '00000000-0000-4000-8000-000000000000';
@@ -192,6 +205,8 @@ function PodForm({
                   const next = templates.find((x) => x.id === e.target.value);
                   setModels(models.filter((m) => next?.spec.modelRoles.includes(m.role)));
                   if (!manual && next) setMb(next.spec.memoryMB);
+                  const known = next?.spec.sidecars.map((c) => c.name) ?? [];
+                  setMounts(mounts.map((v) => (v.sidecar && !known.includes(v.sidecar) ? { ...v, sidecar: null } : v)));
                 }}
               />
             )}
@@ -233,7 +248,7 @@ function PodForm({
           const set = (patch: Partial<typeof r>) =>
             change(mounts.map((x) => (x.key === r.key ? { ...x, ...patch } : x)));
           return (
-            <div className="vol" key={r.key}>
+            <div className={sidecars.length > 0 ? 'vol which-one' : 'vol'} key={r.key}>
               <Field label={t.podForm.volume} error={errors[`volumes.${i}.volumeId`]}>
                 {(p) => (
                   <Select
@@ -259,6 +274,19 @@ function PodForm({
                   />
                 )}
               </Field>
+              {sidecars.length > 0 && (
+                <Field label={t.pods.container}>
+                  {(p) => (
+                    <Select
+                      {...p}
+                      disabled={running}
+                      options={{ '': t.pods.program, ...Object.fromEntries(sidecars.map((c) => [c.name, c.name])) }}
+                      value={r.sidecar ?? ''}
+                      onChange={(e) => set({ sidecar: e.target.value || null })}
+                    />
+                  )}
+                </Field>
+              )}
               <label className="inline">
                 <input
                   type="checkbox"
@@ -303,9 +331,12 @@ function PodForm({
           <div className="inherited">
             <h3>{t.podForm.fromTemplate}</h3>
             {folders.map((v) => (
-              <div key={v.container}>
+              <div key={place(v.sidecar, v.container)}>
                 <code>{v.host}</code>
-                <code>{v.container}</code>
+                <code>
+                  {v.sidecar && `${v.sidecar}: `}
+                  {v.container}
+                </code>
                 <span>{v.readOnly ? t.templateForm.readOnly : ''}</span>
               </div>
             ))}
@@ -362,6 +393,25 @@ function PodForm({
               : `${f.gb(estimate)}, ${t.pods.source.estimate}`}
           </p>
         )}
+      </Section>
+      <Section title={t.podForm.opening}>
+        {hasPage && (
+          <>
+            <Toggle label={t.podForm.wakeOnVisit} hint={t.podForm.wakeOnVisitHint} checked={wake} onChange={setWake} />
+            <Toggle
+              label={t.podForm.openAccess}
+              hint={wake ? t.podForm.openAccessWakes : t.podForm.openAccessHint}
+              checked={open}
+              onChange={setOpen}
+            />
+          </>
+        )}
+        <Toggle
+          label={t.podForm.autoStart}
+          hint={t.podForm.autoStartHint}
+          checked={autoStart}
+          onChange={setAutoStart}
+        />
       </Section>
       <Section title={t.podForm.behaviour}>
         <Toggle label={t.podForm.protected} hint={t.podForm.protectedHint} checked={guarded} onChange={setGuarded} />

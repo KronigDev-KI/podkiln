@@ -74,6 +74,12 @@ export const pods = pgTable('pods', {
   manualMB: integer('manual_mb'),
   measuredPeakMB: integer('measured_peak_mb'),
   estimateMB: integer('estimate_mb').notNull().default(0),
+  /** Start again after a restart of the server. */
+  autoStart: boolean('auto_start').notNull().default(false),
+  /** Started and not stopped on purpose since. A crash does not change it, and neither does the machine going down. */
+  wanted: boolean().notNull().default(false),
+  wakeOnVisit: boolean('wake_on_visit').notNull().default(true),
+  openAccess: boolean('open_access').notNull().default(false),
   startedAt: at('started_at'),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
@@ -140,10 +146,12 @@ export const podVolumes = pgTable(
     volumeId: uuid('volume_id')
       .notNull()
       .references(() => volumes.id, { onDelete: 'restrict' }),
+    /** Empty for the program itself. */
+    sidecar: text().notNull().default(''),
     container: text().notNull(),
     readOnly: boolean('read_only').notNull().default(false),
   },
-  (t) => [primaryKey({ columns: [t.podId, t.container] })],
+  (t) => [primaryKey({ columns: [t.podId, t.sidecar, t.container] })],
 );
 
 export const apps = pgTable('apps', {
@@ -173,6 +181,17 @@ export const appPods = pgTable(
   },
   (t) => [primaryKey({ columns: [t.appId, t.podId] })],
 );
+
+/** Sign-ins for registries with private images. */
+export const registries = pgTable('registries', {
+  id: uuid().primaryKey().defaultRandom(),
+  host: text().notNull().unique(),
+  username: text().notNull(),
+  /** Encrypted. */
+  password: text().notNull(),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
 
 export const apiKeys = pgTable('api_keys', {
   id: uuid().primaryKey().defaultRandom(),

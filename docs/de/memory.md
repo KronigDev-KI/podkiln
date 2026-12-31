@@ -19,7 +19,7 @@ Braucht ein Pod mehr, als alle Pods zusammen bekommen können, startet er nicht.
 
 ## Die drei Regeln
 
-Sie gelten, wenn eine App einen Pod starten will und der Speicher nicht reicht. Du legst die Regel in den Einstellungen für alles fest oder an einer App nur für sie.
+Sie gelten, wenn eine App einen Pod starten will und der Speicher nicht reicht. Du legst die Regel in den Einstellungen für alles fest oder an einer App nur für sie. Die Regel aus den Einstellungen gilt auch, wenn jemand die [Seite](pods.md#die-webseite-des-pods-öffnen) eines Pods aufruft, der aus ist, und wenn Pods nach einem Neustart des Servers zurückkommen.
 
 | Regel                           | Was passiert                                                                                                      |
 | ------------------------------- | ----------------------------------------------------------------------------------------------------------------- |

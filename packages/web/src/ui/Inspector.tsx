@@ -1,14 +1,16 @@
 import { Menu } from '@base-ui/react/menu';
 import { Tabs } from '@base-ui/react/tabs';
+import { MAIN } from '@podkiln/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ellipsis, Pencil, RefreshCw, Trash2, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n/index.tsx';
-import { api, request } from '../lib/api.ts';
+import { api } from '../lib/api.ts';
 import { type PodView, refresh, usePodViews, useTemplates } from '../lib/data.ts';
 import { duration } from '../lib/format.ts';
-import { sseLines } from '../lib/stream.ts';
-import { ButtonLink, Confirm, Glyph, IconButton, State, useStateNote } from './kit.tsx';
+import { Console } from './Console.tsx';
+import { ButtonLink, Confirm, Glyph, IconButton, Select, State, useStateNote } from './kit.tsx';
+import { LogView } from './LogView.tsx';
 import { OpenPage, PodAction } from './PodTable.tsx';
 import { useAppState } from './state.tsx';
 import { useToast } from './toast.tsx';
@@ -20,6 +22,8 @@ export function Inspector({ podId }: { podId: string }) {
   const { select, pulls } = useAppState();
   const { list, isPending } = usePodViews();
   const [asking, setAsking] = useState(false);
+  const [tab, setTab] = useState('details');
+  const [container, setContainer] = useState(MAIN);
   const note = useStateNote();
   const pod = list.find((p) => p.id === podId);
   useEffect(() => {
@@ -40,6 +44,9 @@ export function Inspector({ podId }: { podId: string }) {
   if (!pod) return null;
 
   const stopped = pod.status === 'off' || pod.status === 'error';
+  const beside = pod.template.sidecars.map((c) => c.name);
+  // Another template may have taken it away meanwhile.
+  const chosen = beside.includes(container) ? container : MAIN;
   const words = note(pod, pulls[pod.id]);
   const refreshTemplate = async () => {
     try {
@@ -88,17 +95,38 @@ export function Inspector({ podId }: { podId: string }) {
         <IconButton icon={X} label={t.common.close} onClick={() => select(null)} />
       </header>
       {words && <p className={`words ${pod.status === 'error' ? 'bad' : ''}`}>{words}</p>}
-      <Tabs.Root defaultValue="details" className="tabbed">
+      <Tabs.Root value={tab} onValueChange={setTab} className="tabbed">
         <Tabs.List className="tabs">
           <Tabs.Tab value="details">{t.pods.details}</Tabs.Tab>
           <Tabs.Tab value="logs">{t.pods.logs}</Tabs.Tab>
+          <Tabs.Tab value="console">{t.pods.console}</Tabs.Tab>
           <Tabs.Tab value="env">{t.pods.env}</Tabs.Tab>
         </Tabs.List>
+        {beside.length > 0 && (tab === 'logs' || tab === 'console') && (
+          <div className="which">
+            <Select
+              aria-label={t.pods.container}
+              options={{ [MAIN]: t.pods.program, ...Object.fromEntries(beside.map((name) => [name, name])) }}
+              value={chosen}
+              onChange={(e) => setContainer(e.target.value)}
+            />
+          </div>
+        )}
         <Tabs.Panel value="details" className="ib">
           <Details pod={pod} />
         </Tabs.Panel>
         <Tabs.Panel value="logs" className="ib">
-          <Logs pod={pod} />
+          <LogView
+            key={chosen}
+            path={`/admin/pods/${pod.id}/logs?container=${chosen}`}
+            live={pod.state === 'starting' || pod.state === 'ready' || pod.state === 'stopping'}
+            empty={t.pods.noLogs}
+            ended={t.pods.logsEnded}
+          />
+        </Tabs.Panel>
+        {/* What was written there stays while somebody looks at the log. */}
+        <Tabs.Panel value="console" className="ib console" keepMounted>
+          <Console pod={pod} container={chosen} />
         </Tabs.Panel>
         <Tabs.Panel value="env" className="ib">
           <Env pod={pod} />
@@ -145,14 +173,29 @@ function Details({ pod }: { pod: PodView }) {
     ...pod.volumes.map((v): [string, React.ReactNode] => [
       t.podForm.volume,
       <span key="v">
-        {v.name} <code>{v.container}</code>
+        {v.name}{' '}
+        <code>
+          {v.sidecar && `${v.sidecar}: `}
+          {v.container}
+        </code>
       </span>,
     ]),
     [t.pods.apps, pod.appNames.join(', ') || t.common.none],
     [t.pods.template, templates?.find((x) => x.id === pod.templateId)?.name ?? '–'],
     [t.pods.image, <code key="i">{pod.image}</code>],
+    ...pod.template.sidecars.map((c): [string, React.ReactNode] => [
+      `${t.pods.container} ${c.name}`,
+      <code key={c.name}>{c.image}</code>,
+    ]),
     ...(pod.port === null ? [] : ([[t.pods.port, <code key="p">{pod.port}</code>]] as [string, React.ReactNode][])),
     [t.pods.protected, pod.protected ? t.pods.yes : t.pods.no],
+    ...(pod.port === null
+      ? []
+      : ([
+          [t.podForm.wakeOnVisit, pod.wakeOnVisit ? t.pods.yes : t.pods.no],
+          [t.podForm.openAccess, pod.openAccess ? t.pods.yes : t.pods.no],
+        ] as [string, string][])),
+    [t.podForm.autoStart, pod.autoStart ? t.pods.yes : t.pods.no],
   ];
   return (
     <dl className="dl">
@@ -180,88 +223,5 @@ function Env({ pod }: { pod: PodView }) {
         </div>
       ))}
     </dl>
-  );
-}
-
-const MAX_LINES = 2000;
-let lineId = 0;
-
-function Logs({ pod }: { pod: PodView }) {
-  const { t } = useI18n();
-  const [lines, setLines] = useState<{ id: number; text: string }[]>([]);
-  const [state, setState] = useState<'open' | 'ended' | 'failed'>('open');
-  const box = useRef<HTMLPreElement>(null);
-  const follow = useRef(true);
-
-  // Something runs or is about to, so a log that ends is followed by another one.
-  const live = pod.state === 'starting' || pod.state === 'ready' || pod.state === 'stopping';
-
-  useEffect(() => {
-    const abort = new AbortController();
-    const { signal } = abort;
-    let waiting: { id: number; text: string }[] = [];
-    let fresh = false;
-    // Programs may write thousands of lines at once.
-    const flush = setInterval(() => {
-      if (waiting.length === 0) return;
-      const add = waiting;
-      waiting = [];
-      // A new connection tells everything again.
-      const replace = fresh;
-      fresh = false;
-      setLines((old) => (replace ? add : [...old, ...add]).slice(-MAX_LINES));
-    }, 100);
-    (async () => {
-      while (!signal.aborted) {
-        let result: 'ended' | 'failed' = 'ended';
-        let first = true;
-        try {
-          const res = await request(`/admin/pods/${pod.id}/logs`, { signal });
-          setState('open');
-          if (res.body)
-            for await (const line of sseLines(res.body)) {
-              if (first) {
-                fresh = true;
-                waiting = [];
-              }
-              first = false;
-              waiting.push({ id: lineId++, text: String(line) });
-            }
-        } catch {
-          result = 'failed';
-        }
-        if (signal.aborted) return;
-        if (!live) return setState(result);
-        await new Promise((resolve) => setTimeout(resolve, 2000));
-      }
-    })();
-    return () => {
-      clearInterval(flush);
-      abort.abort();
-    };
-  }, [pod.id, live]);
-
-  useEffect(() => {
-    const scroller = box.current?.parentElement;
-    if (scroller && follow.current) scroller.scrollTop = scroller.scrollHeight;
-  }, [lines]);
-  useEffect(() => {
-    const scroller = box.current?.parentElement;
-    const onScroll = () => {
-      if (scroller) follow.current = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
-    };
-    scroller?.addEventListener('scroll', onScroll);
-    return () => scroller?.removeEventListener('scroll', onScroll);
-  }, []);
-
-  return (
-    <pre ref={box}>
-      {lines.map((l) => (
-        <span key={l.id}>{l.text}</span>
-      ))}
-      {state === 'failed' && <small className="bad">{t.common.failed}</small>}
-      {state !== 'failed' && lines.length === 0 && <small>{t.pods.noLogs}</small>}
-      {state === 'ended' && lines.length > 0 && <small>{t.pods.logsEnded}</small>}
-    </pre>
   );
 }

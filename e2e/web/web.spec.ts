@@ -33,10 +33,12 @@ const PAGES = [
   '/templates/new',
   '/models',
   '/volumes',
+  '/images',
   '/settings',
   '/reference',
   '/reference/postV1AppsSlugActivate',
   '/reference/getAdminEvents',
+  '/reference/postAdminImagesBuildsFiles',
   ...WIKI_PAGES.map((name) => `/wiki/${name}`),
 ];
 const RUNNING = ['Cinder 70B', 'Coder 32B', 'Image Studio'];
@@ -154,7 +156,15 @@ test('a running pod leads to its web page right from the list', async ({ page, t
     await expect(link).toHaveAttribute('href', `http://127.0.0.1:${port}/`);
     await expect(link).toHaveAttribute('target', '_blank');
   }
-  await expect(row(page, 'Video Studio').getByRole('link')).toHaveCount(0);
+  // Opening the page of a pod that is off starts it, unless its owner does not want that.
+  const video = (await pods(page)).find((p) => p.name === 'Video Studio') ?? { id: '', port: 0 };
+  const off = row(page, 'Video Studio').getByRole('link');
+  await expect(off).toHaveAttribute('href', `http://127.0.0.1:${video.port}/`);
+  await api(page, 'PATCH', `/pods/${video.id}`, { wakeOnVisit: false });
+  await page.reload();
+  await expect(row(page, 'Video Studio')).toBeVisible();
+  await expect(off).toHaveCount(0);
+  await api(page, 'PATCH', `/pods/${video.id}`, { wakeOnVisit: true });
   // Next to the apps the list is narrow, and nothing may stick out of it.
   await page.goto('/');
   // Without a graphics card, drawing the chip again for every width takes seconds.
@@ -493,4 +503,165 @@ test('the version is at the bottom of the sidebar, on phones of the settings', a
   await expect(shown).toHaveCount(1);
   if (isMobile) await shown.scrollIntoViewIfNeeded();
   await expect(shown).toBeInViewport();
+});
+
+test('a visit starts a pod, for everyone only if its page is open', async ({ page, browser, t, locale }) => {
+  const { id, port } = (await pods(page)).find((p) => p.name === 'Coder 8B') ?? { id: '', port: 0 };
+  const guest = await browser.newContext({ storageState: { cookies: [], origins: [] }, locale });
+  const visit = await guest.newPage();
+  const url = `http://127.0.0.1:${port}/`;
+  const title = (de: string, en: string) => (locale?.startsWith('de') ? de : en);
+  await visit.goto(url);
+  await expect(visit.getByRole('heading')).toHaveText(title('Erst anmelden', 'Sign in first'));
+  expect((await pods(page)).find((p) => p.id === id)?.state).toBe('stopped');
+
+  await page.goto(`/pods/${id}`);
+  await page.getByRole('switch', { name: t.podForm.openAccess }).click();
+  await expect(page.getByText(t.podForm.openAccessWakes)).toBeVisible();
+  await page.getByRole('switch', { name: t.podForm.autoStart }).click();
+  await page.getByRole('button', { name: t.common.save, exact: true }).click();
+  await expect(row(page, 'Coder 8B')).toBeVisible();
+  expect(await api(page, 'GET', `/pods/${id}`)).toMatchObject({ wakeOnVisit: true, openAccess: true, autoStart: true });
+
+  await visit.goto(url);
+  await expect(visit.getByRole('heading')).toHaveText(title('Startet', 'Starting'));
+  // The waiting page makes way for the program by itself.
+  await expect(visit).toHaveTitle('Simulated pod');
+  await guest.close();
+  await api(page, 'PATCH', `/pods/${id}`, { openAccess: false, autoStart: false });
+});
+
+test('a command runs in a pod, and what it wrote stays while I look elsewhere', async ({ page, t }) => {
+  await page.goto('/pods');
+  await row(page, 'Coder 32B')
+    .getByRole('button', { name: /Coder 32B/ })
+    .first()
+    .click();
+  await page.getByRole('tab', { name: t.pods.console }).click();
+  const field = page.getByRole('textbox', { name: t.pods.command });
+  await expect(page.getByRole('button', { name: t.pods.run })).toBeDisabled();
+  await field.fill('ls /data | head');
+  await field.press('Enter');
+  const out = page.getByRole('tabpanel', { name: t.pods.console }).getByRole('log');
+  await expect(out).toContainText('Nothing ran: ls /data | head');
+  await expect(field).toHaveValue('');
+  await field.press('ArrowUp');
+  await expect(field).toHaveValue('ls /data | head');
+  await page.getByRole('tab', { name: t.pods.logs }).click();
+  await page.getByRole('tab', { name: t.pods.console }).click();
+  await expect(out).toContainText('Nothing ran');
+  await page.goto('/activity');
+  await expect(page.getByText(t.activity.command).first()).toBeVisible();
+});
+
+test('a template with a second container becomes a pod that shows both', async ({ page, t }, info) => {
+  const name = `Two in ${info.project.name}`;
+  await page.goto('/templates/new');
+  await page.getByLabel(t.common.name, { exact: true }).first().fill(name);
+  await page.getByRole('textbox', { name: t.templateForm.image, exact: true }).fill('example/site:1');
+  await page.getByLabel(t.templateForm.port, { exact: true }).fill('8080');
+  await page.getByText(t.templateForm.advanced, { exact: true }).click();
+  await page.getByRole('button', { name: t.templateForm.addSidecar }).click();
+  const save = page.getByRole('button', { name: t.common.create, exact: true });
+  await save.click();
+  const beside = page.locator('.sidecar');
+  await expect(beside.getByText(t.invalid.required).first()).toBeVisible();
+  await beside.getByLabel(t.common.name, { exact: true }).fill('db');
+  await beside.getByRole('textbox', { name: t.templateForm.image, exact: true }).fill('example/db:1');
+  await beside.getByLabel(t.templateForm.sidecarPort).fill('5432');
+  await page.getByLabel(t.templateForm.busyCpu).fill('5');
+  await save.click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(t.nav.templates);
+  const made = (await api(page, 'GET', '/templates')).find((x: { name: string }) => x.name === name);
+  expect(made.spec).toMatchObject({ busyCpuPct: 5, sidecars: [{ name: 'db', image: 'example/db:1', port: 5432 }] });
+
+  const pod = await api(page, 'POST', '/pods', { name, templateId: made.id, manualMB: 1024 });
+  await api(page, 'POST', `/pods/${pod.id}/start`, {});
+  await page.goto('/pods');
+  await expect(row(page, name)).toContainText(t.state.idle);
+  await row(page, name).getByRole('button', { name }).first().click();
+  await page.getByRole('tab', { name: t.pods.logs }).click();
+  const log = page.getByRole('tabpanel', { name: t.pods.logs });
+  await expect(log).toContainText('Simulated start of example/site:1');
+  await page.getByRole('combobox', { name: t.pods.container }).selectOption('db');
+  await expect(log).toContainText('Simulated start of example/db:1');
+  await page.getByRole('tab', { name: t.pods.console }).click();
+  await page.getByRole('textbox', { name: t.pods.command }).fill('ls');
+  await page.getByRole('button', { name: t.pods.run }).click();
+  await expect(page.getByRole('tabpanel', { name: t.pods.console })).toContainText('simulated example/db:1');
+  await api(page, 'POST', `/pods/${pod.id}/stop`);
+  await expect.poll(async () => (await pods(page)).find((p) => p.id === pod.id)?.state).toBe('stopped');
+  await api(page, 'DELETE', `/pods/${pod.id}`);
+  await api(page, 'DELETE', `/templates/${made.id}`);
+});
+
+test('an image is built from Git, another one loaded, and both can go again', async ({ page, t }) => {
+  const m = t.images;
+  const entry = (name: string) =>
+    page.getByRole('list', { name: t.nav.images }).getByRole('listitem').filter({ hasText: name });
+  await page.goto('/images');
+  // What a pod uses stays.
+  await entry('example/comfyui:1').getByRole('button', { name: t.common.delete }).click();
+  await expect(page.getByText(/Image Studio/).first()).toBeVisible();
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+
+  await page.getByRole('button', { name: m.add }).click();
+  const dialog = page.getByRole('dialog', { name: m.add });
+  await dialog.getByRole('button', { name: m.build }).click();
+  await expect(dialog.getByText(t.invalid.required).first()).toBeVisible();
+  await dialog.getByLabel(m.git).fill('https://me:hush@example.com/name/tool.git#main');
+  await dialog.getByLabel(m.name).fill('my-tool:1');
+  await dialog.getByRole('button', { name: m.build }).click();
+  const log = page.getByRole('dialog', { name: m.logTitle('my-tool:1') });
+  await expect(log).toContainText('RUN install');
+  await expect(log).toContainText(m.state.done);
+  await log.getByRole('button', { name: t.common.close }).click();
+  await expect(entry('my-tool:1')).toContainText(m.unused);
+  const builds = page.getByRole('region', { name: m.builds });
+  await expect(builds).toContainText('https://example.com/name/tool.git#main');
+  await expect(builds).not.toContainText('hush');
+  await builds.getByRole('button', { name: `${t.common.remove}: my-tool:1` }).click();
+  await expect(builds).toHaveCount(0);
+
+  await page.getByRole('button', { name: m.add }).click();
+  await dialog.getByRole('button', { name: m.sources.image }).click();
+  await dialog.getByRole('button', { name: m.load, exact: true }).click();
+  await expect(dialog.getByText(t.invalid.file)).toBeVisible();
+  const file = { name: 'tool.tar', mimeType: 'application/x-tar', buffer: Buffer.alloc(200_000, 1) };
+  await dialog.getByLabel(m.file, { exact: true }).setInputFiles(file);
+  await dialog.getByRole('button', { name: m.load, exact: true }).click();
+  await expect(dialog).toBeHidden();
+  for (const name of ['my-tool:1', 'example/imported:1']) {
+    await entry(name).getByRole('button', { name: t.common.delete }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: t.common.delete }).click();
+    await expect(entry(name)).toHaveCount(0);
+  }
+});
+
+test('a sign-in for a registry is saved without ever showing its password again', async ({ page, t }) => {
+  const r = t.settings.registries;
+  await page.goto('/settings');
+  await page.getByRole('button', { name: r.add }).click();
+  const dialog = page.getByRole('dialog', { name: r.add });
+  await dialog.getByLabel(r.host).fill('https://ghcr.io');
+  await dialog.getByRole('button', { name: t.common.save }).click();
+  await expect(dialog.getByText(t.invalid.registry)).toBeVisible();
+  await dialog.getByLabel(r.host).fill('ghcr.io');
+  await dialog.getByLabel(r.user).fill('somebody');
+  await dialog.getByLabel(r.password).fill('hidden-value');
+  await dialog.getByRole('button', { name: t.common.save }).click();
+  await expect(dialog).toBeHidden();
+  const entry = page.getByRole('listitem').filter({ hasText: 'ghcr.io' });
+  await expect(entry).toContainText('somebody');
+
+  await entry.getByRole('button', { name: r.edit }).click();
+  const edit = page.getByRole('dialog', { name: r.edit });
+  await expect(edit.getByLabel(r.password)).toHaveValue('');
+  await edit.getByLabel(r.user).fill('somebody else');
+  await edit.getByRole('button', { name: t.common.save }).click();
+  await expect(entry).toContainText('somebody else');
+  expect(JSON.stringify(await api(page, 'GET', '/registries'))).not.toContain('hidden-value');
+  await entry.getByRole('button', { name: t.common.delete }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: t.common.delete }).click();
+  await expect(entry).toHaveCount(0);
 });

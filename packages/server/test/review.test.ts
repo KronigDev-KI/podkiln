@@ -237,7 +237,7 @@ describe('a Docker that answers too late', () => {
     } as unknown as Docker;
     return { running, runtime: new DockerRuntime({ docker, network: 'n', gpuGroups: [], limitMs: 20 }) };
   };
-  const pod = { id: 'p', name: 'p', image: 'i', env: {}, volumes: [], gpu: 'none', containerPort: 1 };
+  const pod = { id: 'p', name: 'p', image: 'i', env: {}, volumes: [], gpu: 'none', containerPort: 1, sidecars: [] };
 
   test.each([{ create: 150 }, { start: 200 }])('leaves no container behind (%o)', async (over) => {
     const { running, runtime } = slow(over);

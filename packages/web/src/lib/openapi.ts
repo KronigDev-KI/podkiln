@@ -49,6 +49,8 @@ export type Entry = {
   query: Parameter[];
   body: Schema | null;
   bodyOptional: boolean;
+  /** The body is a file of this kind instead. */
+  upload: { type: string; description: string } | null;
   /** Ways to prove who is asking; empty when nobody has to. */
   auth: string[];
   status: string;
@@ -76,6 +78,7 @@ export function groups(doc: OpenApi): { tag: string; operations: Entry[] }[] {
     for (const [method, o] of Object.entries(methods)) {
       const tag = o.tags?.[0] ?? 'other';
       const body = o.requestBody?.content?.['application/json']?.schema ?? null;
+      const file = Object.entries(o.requestBody?.content ?? {}).find(([, { schema }]) => schema?.format === 'binary');
       const [status, answer] = Object.entries(o.responses ?? {}).find(([code]) => code.startsWith('2')) ?? ['200', {}];
       const stream = answer.content?.['text/event-stream']?.schema;
       const entry: Entry = {
@@ -88,6 +91,7 @@ export function groups(doc: OpenApi): { tag: string; operations: Entry[] }[] {
         query: (o.parameters ?? []).filter((p) => p.in === 'query'),
         body: body && solid(body),
         bodyOptional: Boolean(body && choices(body)?.some(isNull)),
+        upload: file ? { type: file[0], description: file[1].schema?.description ?? '' } : null,
         auth: (o.security ?? []).flatMap((s) => Object.keys(s)),
         status,
         answer: stream ?? answer.content?.['application/json']?.schema ?? null,
@@ -193,21 +197,24 @@ export function address(entry: Entry, values: Record<string, string>): string {
   const path = entry.path.replace(/\{(\w+)\}/g, (_all, name: string) =>
     values[name] ? encodeURIComponent(values[name]) : `<${name}>`,
   );
-  const query = new URLSearchParams(
-    entry.query.flatMap((q) => (values[q.name] ? [[q.name, values[q.name] ?? '']] : [])),
+  // Without what it needs, the call would only be refused.
+  const query = entry.query.flatMap(({ name, required }) =>
+    values[name] ? [`${name}=${encodeURIComponent(values[name])}`] : required ? [`${name}=<${name}>`] : [],
   );
-  return path + (query.size ? `?${query}` : '');
+  return path + (query.length ? `?${query.join('&')}` : '');
 }
 
 /** Code to copy. The key stays a placeholder, so nobody pastes a real one somewhere. */
 export function code(language: Language, entry: Entry, url: string, body: string | null): string {
   const method = entry.method.toUpperCase();
   const key = entry.auth.includes('key');
+  const file = 'file.tar';
   if (language === 'curl') {
     const parts = [
       `curl${entry.stream ? ' -N' : ''}${method === 'GET' ? '' : ` -X ${method}`} "${url}"`,
       ...(key ? ['-H "Authorization: Bearer $PODKILN_KEY"'] : []),
       ...(body ? ['-H "Content-Type: application/json"', `-d '${body.replaceAll("'", `'\\''`)}'`] : []),
+      ...(entry.upload ? [`-H "Content-Type: ${entry.upload.type}"`, `-T ${file}`] : []),
     ];
     return parts.join(' \\\n  ');
   }
@@ -216,20 +223,28 @@ export function code(language: Language, entry: Entry, url: string, body: string
       // biome-ignore lint/suspicious/noTemplateCurlyInString: this is the code to copy
       ...(key ? ['Authorization: `Bearer ${process.env.PODKILN_KEY}`'] : []),
       ...(body ? ["'Content-Type': 'application/json'"] : []),
+      ...(entry.upload ? [`'Content-Type': '${entry.upload.type}'`] : []),
     ];
     const options = [
       ...(method === 'GET' ? [] : [`  method: '${method}',`]),
       ...(headers.length ? [`  headers: { ${headers.join(', ')} },`] : []),
       ...(body ? [`  body: JSON.stringify(${body.replaceAll('\n', '\n  ')}),`] : []),
+      ...(entry.upload ? [`  body: await openAsBlob('${file}'),`] : []),
     ];
-    const call = `const res = await fetch('${url}'${options.length ? `, {\n${options.join('\n')}\n}` : ''});`;
+    const before = entry.upload ? "const { openAsBlob } = await import('node:fs');\n" : '';
+    const call = `${before}const res = await fetch('${url}'${options.length ? `, {\n${options.join('\n')}\n}` : ''});`;
     if (entry.stream)
       return `${call}\nfor await (const text of res.body.pipeThrough(new TextDecoderStream())) {\n  console.log(text);\n}`;
     return `${call}\nif (!res.ok) throw new Error((await res.json()).error.code);${entry.status === '204' ? '' : '\nconsole.log(await res.json());'}`;
   }
+  const headers = [
+    ...(key ? [`"Authorization": f"Bearer {os.environ['PODKILN_KEY']}"`] : []),
+    ...(entry.upload ? [`"Content-Type": "${entry.upload.type}"`] : []),
+  ];
   const args = [
     `    "${url}",`,
-    ...(key ? [`    headers={"Authorization": f"Bearer {os.environ['PODKILN_KEY']}"},`] : []),
+    ...(headers.length ? [`    headers={${headers.join(', ')}},`] : []),
+    ...(entry.upload ? [`    data=open("${file}", "rb"),`] : []),
     ...(body ? [`    json=${python(JSON.parse(body))},`] : []),
     ...(entry.stream ? ['    stream=True,'] : []),
   ];

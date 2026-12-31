@@ -25,4 +25,6 @@ export type PodkilnEvent =
     }
   /** Something was added, finished, failed or removed. */
   | { type: 'models' }
+  /** An image was added or removed, or a build began or ended. */
+  | { type: 'images' }
   | { type: 'metrics'; sample: unknown };

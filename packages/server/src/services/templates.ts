@@ -1,4 +1,11 @@
-import { exportTemplate, PodkilnError, type TemplateExport, TemplateInput, type TemplateSpec } from '@podkiln/shared';
+import {
+  exportTemplate,
+  PodkilnError,
+  type SidecarSpec,
+  type TemplateExport,
+  TemplateInput,
+  type TemplateSpec,
+} from '@podkiln/shared';
 import { asc, eq } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { templates } from '../db/schema.ts';
@@ -7,9 +14,18 @@ import { maskEnv, sealEnv } from './env.ts';
 
 type Row = typeof templates.$inferSelect;
 
+/** Templates from before there were sidecars have none. */
+export const specOf = (stored: unknown): TemplateSpec => ({
+  ...(stored as TemplateSpec),
+  sidecars: sidecarsOf(stored),
+});
+const sidecarsOf = (stored: unknown) => (stored as Partial<TemplateSpec>).sidecars ?? [];
+
+export const maskSidecars = (list: SidecarSpec[]) => list.map((c) => ({ ...c, env: maskEnv(c.env) }));
+
 const view = (row: Row) => {
-  const spec = row.spec as TemplateSpec;
-  return { ...row, spec: { ...spec, env: maskEnv(spec.env) } };
+  const spec = specOf(row.spec);
+  return { ...row, spec: { ...spec, env: maskEnv(spec.env), sidecars: maskSidecars(spec.sidecars) } };
 };
 
 export class TemplateService {
@@ -51,7 +67,7 @@ export class TemplateService {
     const { name, spec } = TemplateInput.parse(input);
     const [row] = await this.#db
       .update(templates)
-      .set({ name, spec: await this.#seal(spec, old.spec as TemplateSpec), updatedAt: new Date() })
+      .set({ name, spec: await this.#seal(spec, specOf(old.spec)), updatedAt: new Date() })
       .where(eq(templates.id, id))
       .returning();
     return view(row as Row);
@@ -64,11 +80,20 @@ export class TemplateService {
 
   async export(id: string): Promise<TemplateExport> {
     const row = await this.row(id);
-    return exportTemplate(row.name, row.spec as TemplateSpec);
+    return exportTemplate(row.name, specOf(row.spec));
   }
 
   async #seal(spec: TemplateSpec, stored: TemplateSpec | null): Promise<TemplateSpec> {
-    await checkVolumes(spec.volumes, this.#roots);
-    return { ...spec, env: sealEnv(spec.env, stored?.env ?? [], this.#key) };
+    await checkVolumes(
+      [spec, ...spec.sidecars].flatMap((c) => c.volumes),
+      this.#roots,
+    );
+    // A secret stays with the container it was entered for.
+    const envOf = (name: string) => stored?.sidecars.find((c) => c.name === name)?.env ?? [];
+    return {
+      ...spec,
+      env: sealEnv(spec.env, stored?.env ?? [], this.#key),
+      sidecars: spec.sidecars.map((c) => ({ ...c, env: sealEnv(c.env, envOf(c.name), this.#key) })),
+    };
   }
 }

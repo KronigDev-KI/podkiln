@@ -20,7 +20,7 @@ Next to it you see the load, temperature, power and disk space, with a chart for
 
 ## Details of a pod
 
-Click the name of a pod. The panel shows its **Details**, its **Logs** and its **Environment**, which means its own variables. **Open** leads to the web page of the program, if it has one. The menu with the three dots offers **Take over template changes** and **Delete**; both need a stopped pod.
+Click the name of a pod. The panel shows its **Details**, its **Logs**, a [**Console**](pods.md#running-commands) for commands and its **Environment**, which means its own variables. **Open** leads to the web page of the program, if it has one. It is also there for a pod that is off, if opening the page starts it. The menu with the three dots offers **Take over template changes** and **Delete**; both need a stopped pod.
 
 ## Search
 
@@ -32,7 +32,7 @@ When a start needs memory that others use, Podkiln may ask you which pods stop. 
 
 ## Activity
 
-**Activity** lists every start, stop and failure, with who caused it and why. Entries stay for one year.
+**Activity** lists every start, stop and failure, with who caused it and why, and when somebody ran a command in a pod. Entries stay for one year.
 
 ## On a phone
 

@@ -8,15 +8,19 @@ import { recheck } from '../auth/recheck.ts';
 import type { LivePod } from '../coordinator/coordinator.ts';
 import type { Kiln } from '../kiln.ts';
 import { clientGone, forward, isWebSocket, refuse, sendError, tunnel, watchClient, whileAllowed } from './forward.ts';
+import { isVisit, sendPage } from './page.ts';
+import { beginCaller, Visits } from './wake.ts';
 
 /**
  * Web pages like ComfyUI expect to live at "/", so each pod with one gets its
- * own port. Unlike a published container port, it asks who you are.
+ * own port. Unlike a published container port, it asks who you are, unless the
+ * owner opened the page for everyone.
  */
 export class PortManager {
   readonly #kiln: Kiln;
   readonly #auth: AuthService;
   readonly #keys: KeyService;
+  readonly #visits: Visits;
   readonly #servers = new Map<string, { port: number; server: Server; sockets: Set<Duplex> }>();
   #syncing: Promise<void> = Promise.resolve();
 
@@ -24,6 +28,7 @@ export class PortManager {
     this.#kiln = kiln;
     this.#auth = auth;
     this.#keys = keys;
+    this.#visits = new Visits(kiln);
   }
 
   /** Opens and closes ports so they match the pods. */
@@ -53,6 +58,7 @@ export class PortManager {
       const gone = clientGone(res);
       this.#enter(podId, req)
         .then(async (live) => {
+          if (!live) return sendPage(req, res, await this.#visits.next(podId));
           const end = this.#track(live, req);
           await whileAllowed(
             () => this.#authorize(podId, req),
@@ -60,7 +66,7 @@ export class PortManager {
             (gone) => forward(req, res, live.address + (req.url ?? '/'), gone),
           ).finally(end);
         })
-        .catch((e) => sendError(res, e));
+        .catch((e) => (isVisit(req) ? sendPage(req, res, e) : sendError(res, e)));
     });
     server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
       sockets.add(socket);
@@ -68,6 +74,7 @@ export class PortManager {
       const watched = watchClient(socket, head);
       this.#enter(podId, req)
         .then(async (live) => {
+          if (!live) throw asleep();
           const end = this.#track(live, req);
           const stopAsking = recheck(
             () => this.#authorize(podId, req),
@@ -104,17 +111,25 @@ export class PortManager {
   #track(live: LivePod, req: IncomingMessage): () => void {
     const path = (req.url ?? '/').split('?')[0] ?? '/';
     const passive = this.#kiln.adapterFor(live).isPassive(req.method ?? 'GET', path, live);
-    return passive ? () => {} : this.#kiln.activity.begin(live.id);
+    if (passive) return () => {};
+    const ends = [this.#kiln.activity.begin(live.id), beginCaller(this.#kiln, req)];
+    return () => {
+      for (const end of ends) end();
+    };
   }
 
-  async #enter(podId: string, req: IncomingMessage): Promise<LivePod> {
+  /** Null when the pod sleeps and somebody opens its page, which starts it. */
+  async #enter(podId: string, req: IncomingMessage): Promise<LivePod | null> {
     await this.#authorize(podId, req);
     const live = this.#kiln.coordinator.livePod(podId);
-    if (!live) throw new PodkilnError('pod_asleep', 'The pod is not running');
-    return live;
+    if (live) return live;
+    // A page left open keeps asking for this and that. It would start a pod that was stopped on purpose.
+    if (!isVisit(req) || !(await this.#kiln.pods.row(podId)).wakeOnVisit) throw asleep();
+    return null;
   }
 
   async #authorize(podId: string, req: IncomingMessage): Promise<void> {
+    if ((await this.#kiln.pods.row(podId)).openAccess) return;
     const bearer = req.headers.authorization?.match(/^Bearer (pk_.+)$/i)?.[1];
     if (bearer) {
       const key = await this.#keys.find(bearer);
@@ -133,3 +148,5 @@ export class PortManager {
     }
   }
 }
+
+const asleep = () => new PodkilnError('pod_asleep', 'The pod is not running');

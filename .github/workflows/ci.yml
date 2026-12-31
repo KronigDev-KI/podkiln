@@ -29,6 +29,27 @@ jobs:
       - run: pnpm build
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test:web
+  # Every push to main also leaves the finished image at ghcr.io, under its version and as "latest".
+  image:
+    needs: [check, browser]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency: { group: image }
+    permissions: { contents: read, packages: write }
+    env:
+      GH_USER: ${{ github.actor }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Name the image after the repository and the version
+        run: |
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+          echo "VERSION=$(jq -er .version packages/server/package.json)" >> "$GITHUB_ENV"
+      - run: docker build -t "$IMAGE:$VERSION" -t "$IMAGE:latest" .
+      - run: echo "$GH_TOKEN" | docker login ghcr.io -u "$GH_USER" --password-stdin
+      - run: docker push "$IMAGE:$VERSION"
+      - run: docker push "$IMAGE:latest"
   # Updates the server that belongs to this repository. See docs/en/updates.md.
   deploy:
     needs: [check, browser]

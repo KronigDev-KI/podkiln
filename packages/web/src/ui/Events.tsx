@@ -1,3 +1,4 @@
+import { MAIN } from '@podkiln/shared';
 import { useI18n } from '../i18n/index.tsx';
 import { useApps, usePodViews } from '../lib/data.ts';
 import type { AuditEntry } from '../lib/types.ts';
@@ -10,6 +11,7 @@ export function Events({ entries }: { entries: AuditEntry[] }) {
     'pod.start': t.activity.started,
     'pod.stop': t.activity.stopped,
     'pod.failed': t.activity.failed,
+    'pod.exec': t.activity.command,
   };
   const who = (actor: string) => {
     if (actor === 'user') return t.activity.you;
@@ -19,6 +21,7 @@ export function Events({ entries }: { entries: AuditEntry[] }) {
   const why = ({ detail }: AuditEntry) => {
     if (detail.madeRoomFor) return t.activity.for(detail.madeRoomFor);
     if (detail.idle) return t.activity.idle;
+    if (detail.container && detail.container !== MAIN) return t.activity.inside(detail.container);
     return detail.code ? ((t.errors as Record<string, string>)[detail.code] ?? null) : null;
   };
   return (

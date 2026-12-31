@@ -10,6 +10,7 @@ import type { ApiKey } from '../lib/types.ts';
 import { type Errors, validate } from '../lib/validate.ts';
 import { Section, showFirstError } from '../ui/Form.tsx';
 import { Button, ButtonLink, Confirm, CopyButton, Field, IconButton, Loaded, NumberInput, Select } from '../ui/kit.tsx';
+import { Registries } from '../ui/Registries.tsx';
 import { Page, Version } from '../ui/Shell.tsx';
 import { useToast } from '../ui/toast.tsx';
 
@@ -20,6 +21,7 @@ export function Settings() {
     <Page title={t.nav.settings}>
       <Loaded query={settings}>{settings.data && <General value={settings.data} />}</Loaded>
       <Token />
+      <Registries />
       <Keys />
       <Account />
       <Version />

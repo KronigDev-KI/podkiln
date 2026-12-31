@@ -10,6 +10,7 @@ import {
   PodVolume,
   Policy,
   RemoteFile,
+  SidecarSpec,
   TemplateSpec,
   VolumeSpec,
 } from '@podkiln/shared';
@@ -33,12 +34,15 @@ const MaskedEnvVar = EnvVar.extend({
   set: z.boolean().optional().describe('Only for secrets: whether a value is stored. The value itself is never sent.'),
 });
 
+const maskedEnv = z.array(MaskedEnvVar).describe('Variables of the program');
+const sidecars = z
+  .array(SidecarSpec.extend({ env: maskedEnv }))
+  .describe('More containers that run next to the program');
+
 export const Template = z.strictObject({
   id,
   name,
-  spec: TemplateSpec.extend({ env: z.array(MaskedEnvVar).describe('Variables of the program') }).describe(
-    'How the program runs',
-  ),
+  spec: TemplateSpec.extend({ env: maskedEnv, sidecars }).describe('How the program runs'),
   createdAt,
   updatedAt,
 });
@@ -56,6 +60,11 @@ export const Pod = z.strictObject({
   idleLimitSec: z.number().int().describe('Unused for this long, others may take its memory'),
   idleStopSec: z.number().int().nullable().describe('Unused for this long, it stops on its own; null means never'),
   manualMB: mb.nullable().describe('Memory set by hand; null means automatic'),
+  autoStart: z.boolean().describe('After a restart of the server, the pod starts again if it was running before'),
+  wakeOnVisit: z.boolean().describe('Whether opening its web page starts the pod'),
+  openAccess: z
+    .boolean()
+    .describe('Whether its web page opens without signing in to Podkiln. Everyone who reaches the port can use it.'),
   measuredPeakMB: mb.nullable().describe('Highest use that was measured'),
   estimateMB: mb.describe('Estimate from the template and the models'),
   startedAt: at.nullable().describe('When it was last ready'),
@@ -73,10 +82,11 @@ export const Pod = z.strictObject({
   env: z.array(MaskedEnvVar).describe('Its own variables'),
   template: z
     .strictObject({
-      env: z.array(MaskedEnvVar).describe('Variables of the program'),
+      env: maskedEnv,
       modelRoles: z.array(ModelRole).describe('Kinds of models a pod may choose'),
       memoryMB: mb.describe('Memory needed on top of the models'),
       volumes: z.array(VolumeSpec).describe('Folders of the server the pod may use'),
+      sidecars,
     })
     .describe('What it took over from its template'),
   models: z
@@ -98,6 +108,51 @@ export const Volume = z.strictObject({
 export const PodStats = z.strictObject({
   cpuPct: z.number().describe('Share of all processors in percent'),
   memMB: mb.describe('System memory in use'),
+});
+
+export const ExecResult = z.strictObject({
+  exitCode: z
+    .number()
+    .int()
+    .nullable()
+    .describe('Exit code; null if the command was still running when the time was up'),
+  output: z.string().describe('What it wrote, errors included'),
+  truncated: z.boolean().describe('Whether there was more output than fits'),
+});
+
+const usedBy = z.array(z.strictObject({ id, name }));
+export const Build = z.strictObject({
+  id,
+  image: z.string().describe('Name the image gets'),
+  source: z.string().nullable().describe('Git repository; null for files that were sent'),
+  state: z.enum(['running', 'done', 'failed', 'cancelled']).describe('State of the build'),
+  error: z.string().nullable().describe('Reason if it failed'),
+  startedAt: at.describe('When it began'),
+  endedAt: at.nullable().describe('When it ended'),
+});
+export const ImageOverview = z.strictObject({
+  images: z
+    .array(
+      z.strictObject({
+        id: z.string().describe('Digest of the image'),
+        name: z.string().describe('Name with its tag'),
+        sizeBytes: z.number().describe('Size on the disk. Images can share parts of it.'),
+        createdAt: at.describe('When the image was built'),
+        pods: usedBy.describe('Pods that use it'),
+        templates: usedBy.describe('Templates that use it'),
+      }),
+    )
+    .describe('Images on the server'),
+  builds: z.array(Build).describe('Running and recent builds, the newest first'),
+});
+export const Imported = z.strictObject({ images: z.array(z.string()).describe('Names of the images in the file') });
+
+export const Registry = z.strictObject({
+  id,
+  host: z.string().describe('Host name of the registry; docker.io for Docker Hub'),
+  username: z.string().describe('User name'),
+  createdAt,
+  updatedAt,
 });
 
 export const App = AppSpec.extend({
@@ -253,12 +308,12 @@ export const AuditEntry = z.strictObject({
   id: z.number().int().describe('Number of the entry; hand it over as before for older ones'),
   at: at.describe('Time'),
   actor: z.string().describe('user, system or app: with the short name'),
-  action: z.string().describe('pod.start, pod.stop or pod.failed'),
+  action: z.string().describe('pod.start, pod.stop, pod.failed or pod.exec'),
   podId: z.uuid().nullable().describe('Id of the pod'),
   podName: z.string().nullable().describe('Name of the pod at that time'),
   appId: z.uuid().nullable().describe('App it is for'),
   appName: z.string().nullable().describe('Name of the app at that time'),
-  detail: z.looseObject({}).describe('Reason, such as madeRoomFor, idle or code'),
+  detail: z.looseObject({}).describe('More about it, such as madeRoomFor, idle, code or container'),
 });
 
 /** Pods of others have only a size. */
@@ -339,5 +394,6 @@ export const Event = z.discriminatedUnion('type', [
     bytesPerSec: z.number().describe('Speed'),
   }),
   z.strictObject({ type: z.literal('models').describe('The list of models or downloads changed') }),
+  z.strictObject({ type: z.literal('images').describe('The list of images or builds changed') }),
   z.strictObject({ type: z.literal('metrics'), sample: Sample.describe('Latest measurement') }),
 ]) satisfies z.ZodType<PodkilnEvent>;

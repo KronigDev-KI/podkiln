@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { type ErrorCode, PodkilnError, type PodState, type Policy, type RequestState } from '@podkiln/shared';
 import { eq, inArray } from 'drizzle-orm';
-import type { Adapter } from '../adapters/index.ts';
+import { type Adapter, answers } from '../adapters/index.ts';
 import type { Db } from '../db/client.ts';
 import { requests } from '../db/schema.ts';
 import type { EventBus } from '../events.ts';
@@ -9,7 +9,7 @@ import type { HostProbe } from '../host/types.ts';
 import { reporter } from '../log.ts';
 import { planStart, type Running } from '../planner/evict.ts';
 import { type Baseline, capacityMB, freeForPodsMB, type HostMemory } from '../planner/memory.ts';
-import type { ResolvedPod, Runtime } from '../runtime/types.ts';
+import type { RegistryAuth, ResolvedPod, Runtime } from '../runtime/types.ts';
 import type { AppService } from '../services/apps.ts';
 import type { AuditLog } from '../services/audit.ts';
 import type { PodService } from '../services/pods.ts';
@@ -17,7 +17,14 @@ import type { SettingsService } from '../services/settings.ts';
 import type { Activity } from './activity.ts';
 
 export type LivePod = ResolvedPod & { address: string };
-export type StartInput = { podId: string; appId?: string | null; origin: 'manual' | 'api' | 'wake'; policy: Policy };
+export type StartInput = {
+  podId: string;
+  appId?: string | null;
+  origin: 'manual' | 'api' | 'wake';
+  policy: Policy;
+  /** For the audit log, if it is neither the owner nor the app. */
+  actor?: string;
+};
 export type StartRequest = {
   id: string;
   podId: string;
@@ -53,6 +60,10 @@ type Live = {
   state: 'starting' | 'ready' | 'stopping';
   pod: ResolvedPod;
   address: string | null;
+  /** Where its own requests come from. */
+  ip: string | null;
+  /** Share of all processors at the last look; null if it could not be measured. Only for pods that ask for it. */
+  cpuPct: number | null;
   /** Memory set aside for the pod, whether it uses it yet or not. */
   claimMB: number;
   abort: AbortController;
@@ -73,6 +84,8 @@ export type CoordinatorDeps = {
   activity: Activity;
   events: EventBus;
   adapterFor: (pod: ResolvedPod) => Adapter;
+  /** The sign-in for the registry of an image, if there is one. */
+  authFor: (image: string) => Promise<RegistryAuth | undefined>;
   now: () => number;
   readyPollMs: number;
   /** Called once per request that needs an answer from the owner. */
@@ -84,6 +97,7 @@ const HOPELESS_MS = 15_000;
 const RUNTIME_TIMEOUT_MS = 15_000;
 
 const isOpen = (state: RequestState) => state === 'waiting' || state === 'needs_confirmation' || state === 'starting';
+const imagesOf = (pod: ResolvedPod) => [...new Set([pod.image, ...pod.sidecars.map((c) => c.image)])];
 const asPodkilnError = (e: unknown): PodkilnError =>
   e instanceof PodkilnError ? e : new PodkilnError('pod_failed', e instanceof Error ? e.message : String(e));
 
@@ -110,10 +124,12 @@ export class Coordinator {
   #timer: NodeJS.Timeout | null = null;
   #ticking: Promise<void> | null = null;
   #closed = false;
+  /** Pods that went down with the server and shall come back. */
+  #resume: string[] = [];
 
   constructor(deps: CoordinatorDeps) {
     this.#d = deps;
-    deps.runtime.onExit((podId, exitCode) => this.#onExit(podId, exitCode));
+    deps.runtime.onExit((podId, exitCode, container) => this.#onExit(podId, exitCode, container));
   }
 
   /** Brings the database in line with what is really running. */
@@ -124,9 +140,13 @@ export class Coordinator {
       .set({ state: 'cancelled', updatedAt: new Date() })
       .where(inArray(requests.state, ['waiting', 'needs_confirmation', 'starting']));
     const containers = new Map((await runtime.list()).map((c) => [c.podId, c]));
+    const comeBack = new Set(await pods.toResume());
     for (const row of await pods.list()) {
       const found = containers.get(row.id);
       if (!found?.running) {
+        if (comeBack.has(row.id)) this.#resume.push(row.id);
+        // Part of it may still run and hold memory nobody knows about.
+        if (found) await runtime.halt(row.id, 15).catch(() => {});
         if (row.state !== 'stopped' && row.state !== 'error') await this.#setState(row.id, 'stopped');
         continue;
       }
@@ -142,8 +162,18 @@ export class Coordinator {
       }
       const live = this.#addLive(pod, row.need.mb);
       live.address = found.address;
+      live.ip = found.ip ?? null;
       await this.#setState(row.id, 'starting', { address: found.address, containerId: found.containerId });
       live.starting = this.#finishStart(live).catch((e) => this.#startFailed(live, e));
+    }
+  }
+
+  /** Starts what ran before the server went down. One pod that cannot start does not keep the others from it. */
+  async resume(): Promise<void> {
+    for (const podId of this.#resume.splice(0)) {
+      await this.request({ podId, origin: 'api', policy: 'rule', actor: 'system' }).catch((e) =>
+        console.error(`the pod ${podId} does not come back:`, asPodkilnError(e).message),
+      );
     }
   }
 
@@ -231,7 +261,7 @@ export class Coordinator {
         blockers: [],
         error: null,
         expiresAt,
-        actor: app && input.origin !== 'manual' ? `app:${app.slug}` : 'user',
+        actor: input.actor ?? (app && input.origin !== 'manual' ? `app:${app.slug}` : 'user'),
         // A wake asks for the pod that is selected already; selecting it again could undo a switch.
         choice: app && input.origin !== 'wake' ? ++this.#choices : null,
         waiters: 0,
@@ -313,6 +343,7 @@ export class Coordinator {
     } else {
       // Nothing runs, but a crashed container may still be around for its log.
       await this.#d.runtime.stop(podId, 0);
+      await this.#want(podId, false);
       if ((await this.#d.pods.row(podId)).state === 'error') await this.#setState(podId, 'stopped');
     }
     this.#lookAgain();
@@ -354,10 +385,20 @@ export class Coordinator {
     return live?.state === 'ready' && live.address ? { ...live.pod, address: live.address } : null;
   }
 
+  /** The pod a request comes from, if it comes from one. */
+  podAt(address: string | undefined): string | null {
+    const ip = address?.replace(/^::ffff:/, '');
+    if (!ip) return null;
+    for (const [podId, l] of this.#live) if (l.ip === ip) return podId;
+    return null;
+  }
+
   async isBusy(podId: string): Promise<boolean> {
     if (this.#d.activity.inFlight(podId) > 0) return true;
     const live = this.livePod(podId);
     if (!live) return false;
+    // What cannot be measured counts as working, like a pod that does not answer.
+    if (live.busyCpuPct && (this.#live.get(podId)?.cpuPct ?? 100) >= live.busyCpuPct) return true;
     return this.#d
       .adapterFor(live)
       .busy(live.address)
@@ -393,6 +434,7 @@ export class Coordinator {
     const present = new Set(containers.filter((c) => c.running).map((c) => c.podId));
     for (const [podId, l] of expected) if (this.#live.get(podId) === l && !present.has(podId)) this.#onExit(podId, -1);
 
+    await this.#measureCpu();
     const busy = await this.#busyPods();
     for (const podId of busy) {
       activity.touch(podId);
@@ -420,6 +462,20 @@ export class Coordinator {
     }
 
     await this.#decide(() => this.#evaluateAll());
+  }
+
+  /** Only for pods that count as working by their load. Docker needs a second for each look. */
+  async #measureCpu(): Promise<void> {
+    const wanted = [...this.#live.values()].filter((l) => l.state === 'ready' && l.pod.busyCpuPct);
+    await Promise.all(
+      wanted.map(async (l) => {
+        const stats = orAbort(this.#d.runtime.stats(l.pod.id), AbortSignal.timeout(RUNTIME_TIMEOUT_MS));
+        l.cpuPct = await stats.then(
+          (s) => s.cpuPct,
+          () => null,
+        );
+      }),
+    );
   }
 
   async #evaluateAll(): Promise<void> {
@@ -544,7 +600,8 @@ export class Coordinator {
     } catch (e) {
       return this.#settle(r, 'failed', asPodkilnError(e).code);
     }
-    if (stop.length > 0 && !(await this.#d.runtime.hasImage(pod.image))) return this.#pullFirst(r, pod, stop);
+    const there = stop.length > 0 ? await Promise.all(imagesOf(pod).map((i) => this.#d.runtime.hasImage(i))) : [];
+    if (there.includes(false)) return this.#pullFirst(r, pod, stop);
     // Somebody may have started to use one of them while we were asking around.
     const spares = r.policy === 'rule' && !r.agreed;
     const undo = await this.#select(r);
@@ -557,6 +614,7 @@ export class Coordinator {
     const stops = stop.map((id) => this.#stop(id, r.actor, { madeRoomFor: podName }));
     for (const s of stops) s.catch(() => {}); // awaited in #bringUp
     await this.#setState(pod.id, 'starting');
+    await this.#want(pod.id, true);
     await this.#replaceOlder(r);
     await this.#update(r, { state: 'starting', proposal: [], blockers: [] });
     await this.#note({ actor: r.actor, action: 'pod.start', podId: pod.id, podName, appId: r.appId });
@@ -591,9 +649,7 @@ export class Coordinator {
   async #pullFirst(r: OpenRequest, pod: ResolvedPod, inTheWay: string[]): Promise<void> {
     if (!r.pulling) {
       r.pulling = true;
-      const { runtime, events } = this.#d;
-      runtime
-        .pull(pod.image, (percent) => events.emit({ type: 'pull', podId: pod.id, percent }))
+      this.#pull(pod)
         .then(
           () => {
             r.pulling = false;
@@ -610,39 +666,62 @@ export class Coordinator {
     await this.#update(r, { state: 'waiting', proposal: [], blockers: inTheWay });
   }
 
+  /** One image after the other. The progress counts them all, so it never jumps back. */
+  async #pull(pod: ResolvedPod): Promise<void> {
+    const { runtime, events, authFor } = this.#d;
+    const images = imagesOf(pod);
+    for (const [i, image] of images.entries()) {
+      const show = (percent: number) =>
+        events.emit({ type: 'pull', podId: pod.id, percent: Math.floor((i * 100 + percent) / images.length) });
+      await runtime.pull(image, show, await authFor(image));
+    }
+  }
+
   async #bringUp(live: Live, stops: Promise<void>[]): Promise<void> {
-    const { runtime, events, pods } = this.#d;
+    const { runtime, pods } = this.#d;
     const { pod, abort } = live;
     await Promise.all(stops);
     abort.signal.throwIfAborted();
     // The time limit starts after this, however large the image is.
-    await orAbort(
-      runtime.pull(pod.image, (percent) => events.emit({ type: 'pull', podId: pod.id, percent })),
-      abort.signal,
-    );
+    await orAbort(this.#pull(pod), abort.signal);
     abort.signal.throwIfAborted();
     // Read again: folders may have changed during a long download.
-    const { address, containerId } = await runtime.start(await pods.resolve(pod.id));
+    const { address, containerId, ip } = await runtime.start(await pods.resolve(pod.id), () =>
+      this.#until(live, () => this.#sidecarsReady(pod)),
+    );
     live.address = address;
+    live.ip = ip ?? null;
     await this.#save(`pod:${pod.id}`, () => pods.setState(pod.id, 'starting', { address, containerId }));
     await this.#finishStart(live);
   }
 
   async #finishStart(live: Live): Promise<void> {
-    const { pod, abort, address } = live;
+    const { pod, address } = live;
     const adapter = this.#d.adapterFor(pod);
-    const deadline = Date.now() + pod.startTimeoutSec * 1000;
-    while (!(await adapter.ready(address ?? '', pod))) {
-      abort.signal.throwIfAborted();
-      if (Date.now() > deadline) throw new PodkilnError('start_timeout', `${pod.name} was not ready in time`);
-      await orAbort(sleep(this.#d.readyPollMs), abort.signal);
-    }
-    abort.signal.throwIfAborted();
+    await this.#until(live, () => adapter.ready(address ?? '', pod));
     live.state = 'ready';
     this.#d.activity.touch(pod.id);
     await this.#setState(pod.id, 'ready', { address });
     for (const r of [...this.#open.values()]) if (r.podId === pod.id) await this.#settle(r, 'ready', null);
     this.#lookAgain();
+  }
+
+  /** Asks until the answer is yes, the time is up or the pod shall stop. */
+  async #until({ pod, abort }: Live, ready: () => Promise<boolean>): Promise<void> {
+    const deadline = Date.now() + pod.startTimeoutSec * 1000;
+    while (!(await ready())) {
+      abort.signal.throwIfAborted();
+      if (Date.now() > deadline) throw new PodkilnError('start_timeout', `${pod.name} was not ready in time`);
+      await orAbort(sleep(this.#d.readyPollMs), abort.signal);
+    }
+    abort.signal.throwIfAborted();
+  }
+
+  async #sidecarsReady(pod: ResolvedPod): Promise<boolean> {
+    const checks = pod.sidecars.map(
+      ({ port, healthPath }) => !port || answers(this.#d.runtime.addressOf(pod.id, port), healthPath),
+    );
+    return (await Promise.all(checks)).every(Boolean);
   }
 
   async #startFailed(live: Live, reason: unknown): Promise<void> {
@@ -651,6 +730,12 @@ export class Coordinator {
     const podId = live.pod.id;
     // A crashed container stays, so its log can be read.
     if (error.code !== 'pod_failed') await this.#d.runtime.stop(podId, 0).catch(() => {});
+    else if (live.pod.sidecars.length > 0) {
+      // The others still run and hold memory, so the pod stays on the books until they are down as well.
+      live.state = 'stopping';
+      live.stopping = this.#d.runtime.halt(podId, live.pod.graceSec).catch(() => {});
+      await live.stopping;
+    }
     this.#live.delete(podId);
     // Listed now: a request that comes later starts the pod anew.
     const affected = [...this.#open.values()].filter((r) => r.podId === podId);
@@ -666,10 +751,11 @@ export class Coordinator {
     this.#lookAgain();
   }
 
-  #onExit(podId: string, exitCode: number): void {
+  #onExit(podId: string, exitCode: number, container?: string): void {
     const live = this.#live.get(podId);
     if (!live || live.state === 'stopping') return;
-    const error = new PodkilnError('pod_failed', `The container exited with code ${exitCode}`, { exitCode });
+    const what = container ? `The container "${container}"` : 'The container';
+    const error = new PodkilnError('pod_failed', `${what} exited with code ${exitCode}`, { exitCode });
     if (live.state === 'starting') live.abort.abort(error);
     else void this.#startFailed(live, error).catch(() => {});
   }
@@ -686,6 +772,7 @@ export class Coordinator {
     live.state = 'stopping';
     live.abort.abort(new PodkilnError('cancelled', 'The pod was stopped'));
     await this.#setState(id, 'stopping');
+    await this.#want(id, false);
     await this.#note({ actor, action: 'pod.stop', podId: id, podName: name, detail });
     await live.starting;
     try {
@@ -698,6 +785,7 @@ export class Coordinator {
       live.stopping = null;
       live.abort = new AbortController();
       await this.#setState(id, 'ready');
+      await this.#want(id, true);
       throw e;
     }
     this.#lookAgain();
@@ -708,6 +796,8 @@ export class Coordinator {
       state: 'starting',
       pod,
       address: null,
+      ip: null,
+      cpuPct: null,
       claimMB,
       abort: new AbortController(),
       starting: null,
@@ -783,6 +873,10 @@ export class Coordinator {
   async #setState(podId: string, state: PodState, over: Parameters<PodService['setState']>[2] = {}): Promise<void> {
     await this.#save(`pod:${podId}`, () => this.#d.pods.setState(podId, state, over));
     this.#d.events.emit({ type: 'pod', podId, state, ...(over.error !== undefined && { error: over.error }) });
+  }
+
+  async #want(podId: string, wanted: boolean): Promise<void> {
+    await this.#save(`wanted:${podId}`, () => this.#d.pods.setWanted(podId, wanted));
   }
 
   async #update(

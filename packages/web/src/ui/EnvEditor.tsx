@@ -18,7 +18,7 @@ export const envRow = (e: MaskedEnvVar, instead = false): EnvRow => ({
   kept: e.kind === 'secret' && e.set ? e.name : null,
   instead: instead && e.kind === 'secret' ? e.name : null,
 });
-const isKept = (r: EnvRow) => r.kind === 'secret' && r.kept !== null && r.name === r.kept;
+const isKept = (r: EnvRow, moved: boolean) => !moved && r.kind === 'secret' && r.kept !== null && r.name === r.kept;
 
 /** What the server expects. A secret without a new value is sent without one, which keeps a stored one. */
 export const toEnv = (rows: EnvRow[]): EnvVar[] =>
@@ -26,14 +26,14 @@ export const toEnv = (rows: EnvRow[]): EnvVar[] =>
     kind === 'secret' && !value ? { name, kind } : { name, kind, value: value ?? '' },
   );
 
-/** What is wrong with which row. */
-export function envProblems(rows: EnvRow[], t: Messages): Record<string, string> {
+/** What is wrong with which row. With `moved`, the server no longer finds any of the stored secrets. */
+export function envProblems(rows: EnvRow[], t: Messages, moved = false): Record<string, string> {
   const seen = new Set<string>();
   const problems: Record<string, string> = {};
   for (const r of rows) {
     if (!EnvVar.safeParse({ name: r.name, kind: r.kind }).success || seen.has(r.name)) problems[r.key] = t.invalid.env;
     // The server knows the value only under its old name, and nobody else knows it at all.
-    else if (r.kept !== null && !isKept(r) && !r.value) problems[r.key] = t.invalid.secretMoved;
+    else if (r.kept !== null && !isKept(r, moved) && !r.value) problems[r.key] = t.invalid.secretMoved;
     else if (r.instead === r.name && !r.value) problems[r.key] = t.invalid.secretEmpty;
     seen.add(r.name);
   }
@@ -44,15 +44,18 @@ export function EnvEditor({
   rows,
   onChange,
   disabled = false,
+  moved = false,
   error,
 }: {
   rows: EnvRow[];
   onChange(rows: EnvRow[]): void;
   disabled?: boolean;
+  /** The container has another name than the one its secrets are stored under. */
+  moved?: boolean;
   error?: string | undefined;
 }) {
   const { t } = useI18n();
-  const problems = error ? envProblems(rows, t) : {};
+  const problems = error ? envProblems(rows, t, moved) : {};
   const change = (key: string, patch: Partial<EnvRow>) =>
     onChange(rows.map((r) => (r.key === key ? { ...r, ...patch } : r)));
   return (
@@ -77,7 +80,7 @@ export function EnvEditor({
             type={r.kind === 'secret' ? 'password' : 'text'}
             className="mono"
             aria-label={`${t.env.value} ${r.name}`}
-            placeholder={isKept(r) ? t.env.keep : t.env.value}
+            placeholder={isKept(r, moved) ? t.env.keep : t.env.value}
             value={r.value ?? ''}
             disabled={disabled}
             spellCheck={false}

@@ -8,10 +8,12 @@ import { api } from '../lib/api.ts';
 import { refresh, useTemplates } from '../lib/data.ts';
 import type { Template } from '../lib/types.ts';
 import { type Errors, validate } from '../lib/validate.ts';
+import { Command, Folders, useRows } from '../ui/ContainerParts.tsx';
 import { EnvEditor, envProblems, envRow, toEnv } from '../ui/EnvEditor.tsx';
 import { Form, Section, showFirstError } from '../ui/Form.tsx';
 import { Button, ButtonLink, Empty, Field, IconButton, Loaded, NumberInput, Select } from '../ui/kit.tsx';
 import { Page } from '../ui/Shell.tsx';
+import { SidecarEditor, sidecarDraft, sidecarProblems, toSidecar } from '../ui/SidecarEditor.tsx';
 import { useToast } from '../ui/toast.tsx';
 
 export function TemplatePage({ id }: { id?: string }) {
@@ -31,23 +33,6 @@ export function TemplatePage({ id }: { id?: string }) {
       </Loaded>
     </Page>
   );
-}
-
-let next = 0;
-const keyed = <T extends object>(value: T) => ({ ...value, key: `row-${next++}` });
-type Keyed<T> = T & { key: string };
-
-/** A list whose rows can be added, changed and removed. */
-function useRows<T extends object>(initial: T[]) {
-  const [rows, setRows] = useState<Keyed<T>[]>(() => initial.map(keyed));
-  return {
-    rows,
-    values: rows.map(({ key: _, ...value }) => value as unknown as T),
-    add: (value: T) => setRows((old) => [...old, keyed(value)]),
-    change: (key: string, patch: Partial<T>) =>
-      setRows((old) => old.map((r) => (r.key === key ? { ...r, ...patch } : r))),
-    remove: (key: string) => setRows((old) => old.filter((r) => r.key !== key)),
-  };
 }
 
 function TemplateForm({ template }: { template: Template | undefined }) {
@@ -72,6 +57,8 @@ function TemplateForm({ template }: { template: Template | undefined }) {
   const ports = useRows<{ container: number | null; web: boolean }>(spec?.ports ?? [{ container: null, web: true }]);
   const volumes = useRows(spec?.volumes ?? []);
   const command = useRows((spec?.command ?? []).map((text) => ({ text })));
+  const sidecars = useRows((spec?.sidecars ?? []).map(sidecarDraft));
+  const [busyCpu, setBusyCpu] = useState<number | null>(spec?.busyCpuPct ?? null);
   const [errors, setErrors] = useState<Errors>({});
   const [busy, setBusy] = useState(false);
   const icons: Record<string, string> = {
@@ -98,11 +85,22 @@ function TemplateForm({ template }: { template: Template | undefined }) {
         ...(health.trim() && { healthPath: health.trim() }),
         startTimeoutSec: timeout,
         graceSec: grace,
+        ...(busyCpu !== null && { busyCpuPct: busyCpu }),
+        sidecars: sidecars.values.map(toSidecar),
       },
     };
     const checked = validate(TemplateInput, input, t);
-    const moved = Object.keys(envProblems(env, t)).length > 0 && { env: t.invalid.env };
-    if ('errors' in checked || moved) {
+    const problems: [string, Record<string, string>][] = [
+      ['env', envProblems(env, t)],
+      ...sidecars.values.map((d, i): [string, Record<string, string>] => [
+        `spec.sidecars.${i}.env`,
+        sidecarProblems(d, t),
+      ]),
+    ];
+    const moved = Object.fromEntries(
+      problems.filter(([, rows]) => Object.keys(rows).length > 0).map(([at]) => [at, t.invalid.env]),
+    );
+    if ('errors' in checked || Object.keys(moved).length > 0) {
       setErrors({ ...('errors' in checked && checked.errors), ...moved });
       return showFirstError();
     }
@@ -223,66 +221,12 @@ function TemplateForm({ template }: { template: Template | undefined }) {
         )}
       </Section>
       <Section title={c.volumes} lead={c.volumesHint}>
-        {volumes.rows.map((r, i) => (
-          <div className="vol" key={r.key}>
-            <Field label={c.host} error={errors[`spec.volumes.${i}.host`]}>
-              {(p) => (
-                <input
-                  {...p}
-                  type="text"
-                  className="mono"
-                  value={r.host}
-                  spellCheck={false}
-                  onChange={(e) => volumes.change(r.key, { host: e.target.value })}
-                />
-              )}
-            </Field>
-            <Field label={c.container} error={errors[`spec.volumes.${i}.container`]}>
-              {(p) => (
-                <input
-                  {...p}
-                  type="text"
-                  className="mono"
-                  value={r.container}
-                  spellCheck={false}
-                  onChange={(e) => volumes.change(r.key, { container: e.target.value })}
-                />
-              )}
-            </Field>
-            <label className="inline">
-              <input
-                type="checkbox"
-                checked={r.readOnly}
-                onChange={(e) => volumes.change(r.key, { readOnly: e.target.checked })}
-              />
-              {c.readOnly}
-            </label>
-            <IconButton icon={X} label={`${t.common.remove} ${r.host}`} onClick={() => volumes.remove(r.key)} />
-          </div>
-        ))}
-        <Button small icon={Plus} onClick={() => volumes.add({ host: '', container: '/data', readOnly: false })}>
-          {t.common.add}
-        </Button>
+        <Folders list={volumes} errors={errors} at="spec.volumes" />
       </Section>
       <details className="adv">
         <summary>{c.advanced}</summary>
         <Section title={c.command} lead={c.commandHint}>
-          {command.rows.map((r, i) => (
-            <div className="row top-row" key={r.key}>
-              <textarea
-                className="mono g"
-                aria-label={`${c.argument} ${i + 1}`}
-                rows={Math.min(8, r.text.split('\n').length)}
-                value={r.text}
-                spellCheck={false}
-                onChange={(e) => command.change(r.key, { text: e.target.value })}
-              />
-              <IconButton icon={X} label={`${t.common.remove} ${i + 1}`} onClick={() => command.remove(r.key)} />
-            </div>
-          ))}
-          <Button small icon={Plus} onClick={() => command.add({ text: '' })}>
-            {t.common.add}
-          </Button>
+          <Command list={command} />
         </Section>
         <Section title={c.roles}>
           <div className="checks">
@@ -297,6 +241,35 @@ function TemplateForm({ template }: { template: Template | undefined }) {
               </label>
             ))}
           </div>
+        </Section>
+        <Section title={c.sidecars} lead={c.sidecarsLead}>
+          {sidecars.rows.map((r, i) => (
+            <SidecarEditor
+              key={r.key}
+              value={r}
+              onChange={(patch) => sidecars.change(r.key, patch)}
+              onRemove={() => sidecars.remove(r.key)}
+              errors={errors}
+              at={`spec.sidecars.${i}`}
+            />
+          ))}
+          {errors['spec.sidecars'] && (
+            <p className="bad" role="alert">
+              {errors['spec.sidecars']}
+            </p>
+          )}
+          {sidecars.rows.length < 8 && (
+            <Button small icon={Plus} onClick={() => sidecars.add(sidecarDraft())}>
+              {c.addSidecar}
+            </Button>
+          )}
+        </Section>
+        <Section title={c.busy} lead={c.busyLead}>
+          <Field label={`${c.busyCpu} (${t.common.optional})`} hint={c.busyCpuHint} error={errors['spec.busyCpuPct']}>
+            {(p) => (
+              <NumberInput {...p} value={busyCpu} onChange={setBusyCpu} min={0.1} max={100} step={0.1} unit="%" />
+            )}
+          </Field>
         </Section>
         <Section title={t.settings.timing}>
           <Field label={`${c.health} (${t.common.optional})`} error={errors['spec.healthPath']}>

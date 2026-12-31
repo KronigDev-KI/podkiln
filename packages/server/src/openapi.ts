@@ -10,6 +10,8 @@ declare module 'fastify' {
     errors?: ErrorCode[];
     /** The answer is an event stream of these. */
     stream?: z.ZodType;
+    /** The body is a file; this says which one. */
+    upload?: string;
   }
 }
 
@@ -83,6 +85,8 @@ export const openapi: FastifyDynamicSwaggerOptions = {
       { name: 'pods', description: 'Programs with their own settings' },
       { name: 'apps', description: 'Fixed addresses in front of changing pods' },
       { name: 'models', description: 'Model files and downloads' },
+      { name: 'images', description: 'Container images: load, build and delete' },
+      { name: 'registries', description: 'Sign-ins for private images' },
       { name: 'requests', description: 'Starts that wait for memory or for an answer' },
       { name: 'keys', description: 'Access for programs' },
       { name: 'machine', description: 'Load, history and settings' },
@@ -96,13 +100,24 @@ export const openapi: FastifyDynamicSwaggerOptions = {
     },
   },
   transform: ({ schema, url, route }) => {
-    const { errors = [], stream, response, ...rest } = (schema ?? {}) as FastifySchema & Record<string, unknown>;
+    const {
+      errors = [],
+      stream,
+      upload,
+      response,
+      ...rest
+    } = (schema ?? {}) as FastifySchema & Record<string, unknown>;
     if (rest.hide) return { schema: rest, url };
     const method = String(route.method);
     const out: Record<string, unknown> = { ...rest, operationId: operationId(method, url) };
     for (const part of ['body', 'params', 'querystring'] as const) {
       const value = rest[part];
       if (value instanceof z.ZodType) out[part] = json(value, 'input');
+    }
+
+    if (upload) {
+      out.consumes = ['application/x-tar'];
+      out.body = { type: 'string', format: 'binary', description: upload };
     }
 
     const answers: Record<string, unknown> = {};

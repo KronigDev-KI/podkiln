@@ -30,6 +30,7 @@ const makePod = (over: Partial<ResolvedPod> = {}): ResolvedPod => {
     models: [],
     memoryMB: 0,
     graceSec: 1,
+    sidecars: [],
     startTimeoutSec: 30,
     command: [
       'node',
@@ -60,7 +61,7 @@ afterAll(async () => {
 describe('DockerRuntime', () => {
   test('starts a labelled container on the pod network without host ports', async () => {
     const pod = makePod();
-    const { containerId, address } = await runtime.start(pod);
+    const { containerId, address, ip } = await runtime.start(pod);
     expect(address).toBe(`http://podkiln-${pod.id}:8080`);
     const info = await docker.getContainer(containerId).inspect();
     expect(info.Config.Labels['io.podkiln.pod']).toBe(pod.id);
@@ -69,7 +70,9 @@ describe('DockerRuntime', () => {
     expect(info.HostConfig.PortBindings ?? {}).toEqual({});
     expect(info.HostConfig.Privileged).toBe(false);
     expect(info.HostConfig.SecurityOpt).toContain('no-new-privileges:true');
-    expect(await runtime.list()).toContainEqual({ podId: pod.id, containerId, address, running: true });
+    const { IPAddress } = info.NetworkSettings.Networks[network] ?? {};
+    expect(ip).toBe(IPAddress);
+    expect(await runtime.list()).toContainEqual({ podId: pod.id, containerId, address, ip, running: true });
   });
 
   test('stop removes the pod and leaves foreign containers alone', async () => {

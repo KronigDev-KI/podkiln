@@ -20,6 +20,10 @@
 
 Ein Zugriffstoken für Modelle, die ein Konto verlangen. Podkiln speichert es verschlüsselt, zeigt es nie wieder an und schickt es nur an Hugging Face.
 
+## Registrys
+
+Anmeldungen für private Images. Podkiln speichert das Passwort verschlüsselt, zeigt es nie wieder an und schickt es nur an die jeweilige Registry. Was du eintragen musst, steht unter [Private Images](images.md#private-images).
+
 ## API-Schlüssel
 
 Mit Schlüsseln benutzen Programme die [API](api.md).

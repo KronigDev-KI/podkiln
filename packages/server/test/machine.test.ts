@@ -44,6 +44,7 @@ test('demo mode has 128 GB of unified memory and touches neither Docker nor othe
     memoryMB: 1000,
     startTimeoutSec: 5,
     graceSec: 1,
+    sidecars: [],
   });
   expect((await fetch(address)).status).toBe(503);
   expect((await probe.read()).memory).toMatchObject({ unified: true, memTotalMB: 131_072 });

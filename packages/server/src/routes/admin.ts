@@ -1,10 +1,17 @@
+import type { Readable } from 'node:stream';
 import {
   AppSpec,
+  BuildInput,
   DownloadInput,
+  type ErrorCode,
+  ExecInput,
+  GitBuildInput,
+  MAIN,
   PodkilnError,
   PodPatch,
   PodSpec,
   PodVolumes,
+  RegistryInput,
   Settings,
   TemplateExport,
   TemplateInput,
@@ -22,10 +29,14 @@ import type { PortManager } from '../proxy/ports.ts';
 import {
   App,
   AuditEntry,
+  Build,
   Download,
   Endpoint,
   Event,
+  ExecResult,
   Host,
+  ImageOverview,
+  Imported,
   Key,
   LogLine,
   MetricPoint,
@@ -34,6 +45,7 @@ import {
   Nothing,
   Pod,
   PodStats,
+  Registry,
   RemoteModel,
   StartRequest,
   Template,
@@ -49,6 +61,9 @@ const Confirm = z
   .nullish();
 const PodConfig = PodSpec.pick({ env: true, models: true });
 const VolumeList = z.strictObject({ volumes: PodVolumes });
+const LogQuery = z.strictObject({
+  container: z.string().max(32).default(MAIN).describe('Name of a sidecar, or main for the program itself'),
+});
 const KeyInput = z
   .strictObject({
     name: z.string().trim().min(1).max(80).describe('Name shown in the dashboard'),
@@ -61,7 +76,7 @@ const KeyInput = z
   });
 
 export function adminRoutes(kiln: Kiln, keys: KeyService, guard: Guard, ports: PortManager): FastifyPluginAsync {
-  const { templates, pods, volumes, apps, models, coordinator, settings, audit } = kiln;
+  const { templates, pods, volumes, apps, models, images, registries, coordinator, settings, audit } = kiln;
 
   /** Starts by hand: anything that would stop another pod comes back as a question. */
   async function startByHand(podId: string, appId: string | null, reply: FastifyReply) {
@@ -103,6 +118,14 @@ export function adminRoutes(kiln: Kiln, keys: KeyService, guard: Guard, ports: P
       throw new PodkilnError('conflict', 'This request is already over', { state: r.state });
     }
     return reply.code(202).send(r);
+  }
+
+  /** The pod, if it has a container of that name. */
+  async function podWith(id: string, container: string) {
+    const pod = await pods.get(id);
+    if (container !== MAIN && !pod.template.sidecars.some((c) => c.name === container))
+      throw new PodkilnError('invalid_input', `There is no container "${container}"`, { name: container });
+    return pod;
   }
 
   return async (app) => {
@@ -239,7 +262,7 @@ export function adminRoutes(kiln: Kiln, keys: KeyService, guard: Guard, ports: P
         {
           schema: {
             tags,
-            summary: 'Change name, protection, idle limits or memory; works while running',
+            summary: 'Change name, protection, idle limits, memory or how it starts and opens; works while running',
             response: { 200: Pod },
             errors: ['pod_not_found'],
             params: Id,
@@ -341,7 +364,34 @@ export function adminRoutes(kiln: Kiln, keys: KeyService, guard: Guard, ports: P
         { schema: { tags, summary: 'CPU and system memory of a pod', response: { 200: PodStats }, params: Id } },
         (req) => kiln.runtime.stats(req.params.id),
       );
-      app.get<{ Params: Id }>(
+      app.post<{ Params: Id; Body: ExecInput }>(
+        '/pods/:id/exec',
+        {
+          schema: {
+            tags,
+            summary: 'Run a command in a running pod and wait for its end',
+            response: { 200: ExecResult },
+            errors: ['pod_not_found', 'pod_asleep'],
+            params: Id,
+            body: ExecInput,
+          },
+        },
+        async (req) => {
+          const { command, container, timeoutSec } = req.body;
+          const { id, name, state } = await podWith(req.params.id, container);
+          if (state !== 'ready' && state !== 'starting')
+            throw new PodkilnError('pod_asleep', 'The pod is not running', { id, state });
+          // Without the command itself: it may hold a password, and this log is kept for a year.
+          await audit.write({ actor: 'user', action: 'pod.exec', podId: id, podName: name, detail: { container } });
+          const end = kiln.activity.begin(id);
+          try {
+            return await kiln.runtime.exec(id, { container, command, timeoutMs: timeoutSec * 1000 });
+          } finally {
+            end();
+          }
+        },
+      );
+      app.get<{ Params: Id; Querystring: z.infer<typeof LogQuery> }>(
         '/pods/:id/logs',
         {
           schema: {
@@ -350,13 +400,16 @@ export function adminRoutes(kiln: Kiln, keys: KeyService, guard: Guard, ports: P
             stream: LogLine,
             errors: ['pod_not_found'],
             params: Id,
+            querystring: LogQuery,
           },
         },
         async (req, reply) => {
-          await pods.row(req.params.id);
+          const { container } = req.query;
+          await podWith(req.params.id, container);
           const stream = openStream(reply, () => guard.admin(req));
           try {
             for await (const line of kiln.runtime.logs(req.params.id, {
+              container,
               tail: 500,
               follow: true,
               signal: stream.closed,
@@ -641,6 +694,178 @@ export function adminRoutes(kiln: Kiln, keys: KeyService, guard: Guard, ports: P
         },
         async (req, reply) => {
           await models.setToken(req.body.token);
+          return reply.code(204).send();
+        },
+      );
+    }
+
+    // Images
+    {
+      const tags = ['images'];
+      const Image = z.strictObject({
+        image: z
+          .string()
+          .min(1)
+          .max(512)
+          .describe('Name with its tag')
+          .meta({ examples: ['my-tool:1'] }),
+      });
+      app.get('/images', { schema: { tags, summary: 'Images and builds', response: { 200: ImageOverview } } }, () =>
+        images.overview(),
+      );
+      app.delete<{ Querystring: z.infer<typeof Image> }>(
+        '/images',
+        {
+          schema: {
+            tags,
+            summary: 'Delete an image no pod and no template uses',
+            response: { 204: Nothing },
+            errors: ['image_not_found', 'image_in_use'],
+            querystring: Image,
+          },
+        },
+        async (req, reply) => {
+          await images.remove(req.query.image);
+          return reply.code(204).send();
+        },
+      );
+      app.get<{ Params: Id }>(
+        '/images/builds/:id/log',
+        {
+          schema: {
+            tags,
+            summary: 'Follow a build (event stream)',
+            stream: LogLine,
+            errors: ['build_not_found'],
+            params: Id,
+          },
+        },
+        async (req, reply) => {
+          images.find(req.params.id);
+          const stream = openStream(reply, () => guard.admin(req));
+          try {
+            for await (const line of images.log(req.params.id, stream.closed)) stream.send(line);
+          } finally {
+            stream.end();
+          }
+        },
+      );
+      app.delete<{ Params: Id }>(
+        '/images/builds/:id',
+        {
+          schema: {
+            tags,
+            summary: 'Cancel a build, or take a finished one off the list',
+            response: { 204: Nothing },
+            errors: ['build_not_found'],
+            params: Id,
+          },
+        },
+        async (req, reply) => {
+          images.cancel(req.params.id);
+          return reply.code(204).send();
+        },
+      );
+      app.post<{ Body: GitBuildInput }>(
+        '/images/builds',
+        {
+          schema: {
+            tags,
+            summary: 'Build an image from a Git repository',
+            response: { 202: Build },
+            body: GitBuildInput,
+          },
+        },
+        async (req, reply) => reply.code(202).send(await images.build(req.body, req.body.git)),
+      );
+      // Files of many gigabytes go straight on to Docker, whatever type the client calls them.
+      await app.register(async (app) => {
+        app.removeAllContentTypeParsers();
+        app.addContentTypeParser('*', (_req, payload, done) => done(null, payload));
+        app.post<{ Body: Readable | undefined }>(
+          '/images/import',
+          {
+            schema: {
+              tags,
+              summary: 'Load images from a file',
+              upload: 'Archive made by docker save, also compressed',
+              response: { 201: Imported },
+              errors: ['not_an_image'],
+            },
+          },
+          async (req, reply) => {
+            if (!req.body) throw new PodkilnError('not_an_image', 'Send the file as the body');
+            return reply.code(201).send(await images.import(req.body));
+          },
+        );
+        app.post<{ Querystring: BuildInput; Body: Readable | undefined }>(
+          '/images/builds/files',
+          {
+            schema: {
+              tags,
+              summary: 'Build an image from files you send',
+              upload: 'Archive (tar, also compressed) with the Dockerfile and its files',
+              response: { 202: Build },
+              querystring: BuildInput,
+            },
+          },
+          async (req, reply) => {
+            if (!req.body) throw new PodkilnError('invalid_input', 'Send the archive as the body');
+            return reply.code(202).send(await images.build(req.query, req.body));
+          },
+        );
+      });
+    }
+
+    // Registries
+    {
+      const tags = ['registries'];
+      const errors: ErrorCode[] = ['conflict', 'registry_refused', 'source_unreachable'];
+      app.get(
+        '/registries',
+        { schema: { tags, summary: 'List sign-ins for registries', response: { 200: z.array(Registry) } } },
+        () => registries.list(),
+      );
+      app.post<{ Body: RegistryInput }>(
+        '/registries',
+        {
+          schema: {
+            tags,
+            summary: 'Sign in to a registry for private images',
+            response: { 201: Registry },
+            errors,
+            body: RegistryInput,
+          },
+        },
+        async (req, reply) => reply.code(201).send(await registries.create(req.body)),
+      );
+      app.put<{ Params: Id; Body: RegistryInput }>(
+        '/registries/:id',
+        {
+          schema: {
+            tags,
+            summary: 'Change the sign-in for a registry',
+            response: { 200: Registry },
+            errors: ['registry_not_found', ...errors],
+            params: Id,
+            body: RegistryInput,
+          },
+        },
+        (req) => registries.update(req.params.id, req.body),
+      );
+      app.delete<{ Params: Id }>(
+        '/registries/:id',
+        {
+          schema: {
+            tags,
+            summary: 'Sign out of a registry; its images stay',
+            response: { 204: Nothing },
+            errors: ['registry_not_found'],
+            params: Id,
+          },
+        },
+        async (req, reply) => {
+          await registries.remove(req.params.id);
           return reply.code(204).send();
         },
       );

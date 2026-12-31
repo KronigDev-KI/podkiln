@@ -14,7 +14,7 @@ Soll der Pod gleich zu einer App gehören, öffne die App und wähle dort **Neue
 
 Arbeitet ein Pod gerade, musst du das Stoppen bestätigen, denn die laufende Arbeit geht verloren.
 
-Pods starten auch von selbst, wenn eine Anfrage an die Adresse einer [App](apps.md#start-bei-bedarf) kommt.
+Pods starten auch von selbst, wenn eine Anfrage an die Adresse einer [App](apps.md#start-bei-bedarf) kommt oder jemand ihre [Webseite](#die-webseite-des-pods-öffnen) aufruft.
 
 ## Speicherbedarf
 
@@ -43,7 +43,11 @@ Ein Pod läuft, bis ihn jemand stoppt oder ein anderer Pod seinen Speicher brauc
 - **Diesen Pod schützen.** Dann kann ihn keine App stoppen. Auch eine App mit mehreren Pods kann von einem geschützten nicht selbst wegwechseln, wenn beide nicht gleichzeitig passen.
 - **Gilt als unbenutzt nach 10080 Minuten** (7 Tage). Andere Apps bekommen den Speicher dann erst nach einer Woche ohne Nutzung. Die App dieses Pods kann weiterhin zwischen ihren eigenen Pods wechseln.
 
-Nach einem Neustart des Servers sind alle Pods aus. Die erste Anfrage an die App startet den Pod wieder.
+## Nach einem Neustart des Servers
+
+Ein Neustart des Servers beendet alle Pods. Mit **Nach einem Neustart des Servers wieder starten** im Formular des Pods kommt er von selbst zurück, wenn er vorher lief. War er aus, bleibt er aus, egal ob du ihn gestoppt hast oder er einem anderen Platz gemacht hat. Passen nicht alle in den Speicher, entscheidet die [übliche Regel](memory.md#die-drei-regeln).
+
+Ohne diese Einstellung startet den Pod die erste Anfrage an die App oder der nächste Aufruf seiner Seite.
 
 ## Modelle und Variablen ändern
 
@@ -55,11 +59,37 @@ Was ein Programm in seinem Container speichert, ist weg, sobald der Pod stoppt. 
 
 ## Logs
 
-Der Reiter **Logs** in den Einzelheiten zeigt, was das Programm schreibt. Schlägt ein Start fehl, bleibt das Log bis zum nächsten Start stehen, damit du den Grund nachlesen kannst.
+Der Reiter **Logs** in den Einzelheiten zeigt, was das Programm schreibt. Schlägt ein Start fehl, bleibt das Log bis zum nächsten Start stehen, damit du den Grund nachlesen kannst. Hat der Pod [mehrere Container](templates.md#weitere-container), wählst du über dem Log, welchen du sehen willst.
+
+## Befehle ausführen
+
+Der Reiter **Konsole** führt Befehle im laufenden Pod aus, zum Beispiel `ls /data`. Die Ausgabe erscheint, sobald ein Befehl fertig ist.
+
+- Jeder Befehl bekommt eine neue Shell. `cd` gilt deshalb nur für eine Zeile: `cd /data && ls`.
+- Programme, die nach einer Eingabe fragen, funktionieren nicht.
+- Nach einer Minute wartet Podkiln nicht länger. Der Befehl läuft im Container weiter.
+- Das Image muss `/bin/sh` enthalten. Sehr kleine Images lassen es manchmal weg.
+- Was ein Befehl außerhalb von Ordnern und Volumes ändert, ist weg, sobald der Pod stoppt.
+
+Ein Programm kann dasselbe mit einem [Schlüssel für alles](api.md#3-die-steuer-api). Die Antwort kommt, sobald der Befehl fertig ist, mit seiner Ausgabe und `exitCode`:
+
+```bash
+curl -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"command":["ls","-la","/data"]}' http://<Rechner>:7070/api/admin/pods/<ID>/exec
+```
 
 ## Die Webseite des Pods öffnen
 
-Hat im Template der erste Port eine Webseite, bekommt der Pod einen eigenen Port auf dem Server, und **Öffnen** führt dorthin. Der Knopf steht bei jedem laufenden Pod in der Liste und in der Übersicht, außerdem in den Einzelheiten des Pods. Die Seite funktioniert in dem Browser, der bei Podkiln angemeldet ist, oder mit einem API-Schlüssel. Sie zu öffnen startet den Pod nicht.
+Hat im Template der erste Port eine Webseite, bekommt der Pod einen eigenen Port auf dem Server, und **Öffnen** führt dorthin. Der Knopf steht am Pod in der Liste und in der Übersicht, außerdem in seinen Einzelheiten. Unter **Start und Zugriff** im Formular des Pods legst du fest, wie sich die Seite verhält, auch während der Pod läuft:
+
+| Einstellung                    | Wirkung                                                                                                                                                                                             |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Seite aufrufen startet den Pod | Standardmäßig an. Bis der Pod bereit ist, erscheint eine Warteseite, danach das Programm. Ist es aus, sagt die Seite nur, dass der Pod nicht läuft.                                                 |
+| Seite ohne Podkiln-Anmeldung   | Standardmäßig aus. Dann funktioniert die Seite in dem Browser, der bei Podkiln angemeldet ist, oder mit einem API-Schlüssel. Ist es an, kommt jeder, der die Adresse erreicht, direkt zum Programm. |
+
+Nur ein Mensch, der die Seite im Browser aufruft, startet den Pod. Anfragen von Programmen und eine offen gelassene Seite tun das nicht. Reicht der Speicher nicht, gilt die [Regel aus den Einstellungen](memory.md#die-drei-regeln).
+
+> Ohne Podkiln-Anmeldung kann jeder in deinem Netz das Programm benutzen und, wenn ein Aufruf ihn startet, auch den Pod starten. Nimm das nur für Programme, die eine eigene Anmeldung haben.
 
 ## Einen Pod löschen
 

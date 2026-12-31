@@ -17,6 +17,7 @@ Stop the pod and choose **Edit**. Under **Volumes**, choose **Use a volume** and
 
 - **Read-only** lets the program read the files but not change them.
 - A pod can use several volumes, each at its own path.
+- If the pod has [several containers](templates.md#more-containers), choose which one gets the volume.
 - Several pods can use the same volume. Two programs that change the same files at the same time can damage them, so check whether they are made for that.
 - Paths such as `/proc`, `/sys` and `/dev` belong to the system and are not possible.
 
@@ -60,5 +61,7 @@ curl -X PUT -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" 
 # All volumes with their size and pods
 curl -H "Authorization: Bearer $KEY" $ADMIN/volumes
 ```
+
+For another container of the pod, add its name to the entry, for example `"sidecar":"db"`.
 
 `DELETE /volumes/<id>` removes a volume with all its files and answers `volume_in_use` as long as a pod uses it.

@@ -2,6 +2,27 @@
 
 All notable changes to this project are written here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-31
+
+### Added
+
+- Images: a page that lists the images on the server and adds your own, built from a Git repository or from files you send, or loaded as a finished file from `docker save`. The log of a build can be followed while it runs.
+- Sign-ins for registries, so pods and builds can use private images. The password is stored encrypted and only sent to its own registry.
+- A console in the details of a pod that runs commands in it, and `POST /api/admin/pods/:id/exec` for programs. The activity notes that there was a command, but not which one.
+- More containers in one pod, such as a database next to the program. They start first, share `127.0.0.1` with the program, and have their own image, variables, folders, volumes and logs.
+- Opening the web page of a pod starts it. The browser shows a waiting page until the program answers. Requests of programs and pages that were left open do not start anything.
+- Three settings per pod: whether opening its page starts it, whether its page works without the Podkiln login, and whether it starts again after a restart of the server.
+- Two more ways to see that a pod works: requests it sends through Podkiln itself, for example to a language model, and a processor load you set in the template.
+- `/api/admin/images` and `/api/admin/registries`. Pods accept `autoStart`, `wakeOnVisit` and `openAccess`, templates `sidecars` and `busyCpuPct`. The new error codes are `image_not_found`, `image_in_use`, `not_an_image`, `build_not_found`, `registry_not_found` and `registry_refused`.
+- A wiki page about images and registries in English and German.
+- Every push to `main` also publishes the image of Podkiln at `ghcr.io/kronigdev-ki/podkiln`, under its version and as `latest`.
+
+### Changed
+
+- Opening the page of a pod that is off now starts it, also for pods that exist already. Switch it off per pod if you do not want that.
+- **Open** is also shown for pods that are off, if opening their page starts them.
+- A browser that may not see the page of a pod, or finds it off, gets a readable page instead of JSON.
+
 ## [0.4.2] - 2026-12-31
 
 ### Changed
@@ -120,6 +141,7 @@ First version. Not tested with real AI programs yet.
 - Demo mode without a GPU
 - Optional HTTPS with Caddy
 
+[0.5.0]: https://github.com/KronigDev-KI/podkiln/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/KronigDev-KI/podkiln/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/KronigDev-KI/podkiln/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/KronigDev-KI/podkiln/compare/v0.3.3...v0.4.0

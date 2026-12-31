@@ -53,19 +53,58 @@ export type GpuProfile = z.infer<typeof GpuProfile>;
 export const AdapterName = z.enum(['generic', 'koboldcpp', 'comfyui']);
 export type AdapterName = z.infer<typeof AdapterName>;
 
+const Command = z
+  .array(z.string())
+  .optional()
+  .describe('Replaces the command of the image, one entry per argument. Placeholders work.');
+const Env = z
+  .array(EnvVar)
+  .default([])
+  .refine((env) => new Set(env.map((e) => e.name)).size === env.length, 'env names must be unique')
+  .describe('Variables of the program');
+
+/** How the container of the program itself is called next to its sidecars. */
+export const MAIN = 'main';
+const ContainerName = z
+  .string()
+  .regex(/^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/)
+  .refine((name) => name !== MAIN, 'this name belongs to the program itself');
+
+/** Another container of the same pod, such as a database. */
+export const SidecarSpec = z.strictObject({
+  name: ContainerName.describe('Name of the container').meta({ examples: ['db'] }),
+  image: ImageRef.describe('Container image with a tag or digest').meta({ examples: ['ghcr.io/name/tool:1.2'] }),
+  command: Command,
+  env: Env,
+  volumes: z.array(VolumeSpec).default([]).describe('Folders of the server the container may use'),
+  gpu: GpuProfile.default('none').describe('Access to the GPU'),
+  port: z
+    .number()
+    .int()
+    .min(1)
+    .max(65535)
+    .optional()
+    .describe('Port that has to be open before the program starts. All containers of a pod share 127.0.0.1.')
+    .meta({ examples: [5432] }),
+  healthPath: z.string().startsWith('/').optional().describe('Path that has to answer there; needs the port'),
+});
+export type SidecarSpec = z.infer<typeof SidecarSpec>;
+export type VolumeSpec = z.infer<typeof VolumeSpec>;
+
+const Sidecars = z
+  .array(SidecarSpec)
+  .max(8)
+  .default([])
+  .refine((list) => new Set(list.map((c) => c.name)).size === list.length, 'container names must be unique')
+  .refine((list) => list.every((c) => !c.healthPath || c.port), 'a health path needs a port')
+  .describe('More containers that run next to the program. They start first, in this order.');
+
 export const TemplateSpec = z.strictObject({
   image: ImageRef.describe('Container image with a tag or digest').meta({ examples: ['ghcr.io/name/tool:1.2'] }),
   icon: z.string().max(40).optional().describe('message, image, video, audio, code or box'),
   description: z.string().max(500).optional().describe('A note for people'),
-  command: z
-    .array(z.string())
-    .optional()
-    .describe('Replaces the command of the image, one entry per argument. Placeholders work.'),
-  env: z
-    .array(EnvVar)
-    .default([])
-    .refine((env) => new Set(env.map((e) => e.name)).size === env.length, 'env names must be unique')
-    .describe('Variables of the program'),
+  command: Command,
+  env: Env,
   ports: z.array(PortSpec).min(1).max(8).describe('Apps are connected to the first one'),
   volumes: z.array(VolumeSpec).default([]).describe('Folders of the server the pod may use'),
   gpu: GpuProfile.default('none').describe('Access to the GPU'),
@@ -75,6 +114,14 @@ export const TemplateSpec = z.strictObject({
   healthPath: z.string().startsWith('/').optional().describe('Path that answers once the program is ready'),
   startTimeoutSec: z.number().int().min(5).max(7200).default(600).describe('A start fails after this time'),
   graceSec: z.number().int().min(0).max(300).default(15).describe('Time to shut down before the container is killed'),
+  busyCpuPct: z
+    .number()
+    .min(0.1)
+    .max(100)
+    .optional()
+    .describe('The pod counts as working from this share of all processors on, also without a request')
+    .meta({ examples: [2] }),
+  sidecars: Sidecars,
 });
 export type TemplateSpec = z.infer<typeof TemplateSpec>;
 
@@ -91,8 +138,9 @@ export const TemplateExport = z.strictObject({
 export type TemplateExport = z.infer<typeof TemplateExport>;
 
 export function exportTemplate(name: string, spec: TemplateSpec): TemplateExport {
-  const env = spec.env.map((e) => (e.kind === 'secret' ? { name: e.name, kind: e.kind } : e));
-  return { podkiln: 1, name, spec: { ...spec, env } };
+  const bare = (env: EnvVar[]) => env.map((e) => (e.kind === 'secret' ? { name: e.name, kind: e.kind } : e));
+  const sidecars = spec.sidecars.map((c) => ({ ...c, env: bare(c.env) }));
+  return { podkiln: 1, name, spec: { ...spec, env: bare(spec.env), sidecars } };
 }
 
 export const VolumeInput = z.strictObject({ name: Name });
@@ -111,12 +159,21 @@ export const PodVolume = z.strictObject({
     .describe('Where the volume appears in the container. It replaces a folder of the template at the same place.')
     .meta({ examples: ['/data'] }),
   readOnly: z.boolean().default(false).describe('Whether the pod may only read'),
+  sidecar: z
+    .string()
+    .max(32)
+    .nullable()
+    .default(null)
+    .describe('Name of the sidecar that gets the volume; null means the program itself'),
 });
 export type PodVolume = z.infer<typeof PodVolume>;
 export const PodVolumes = z
   .array(PodVolume)
   .max(32)
-  .refine((list) => new Set(list.map((v) => mountPath(v.container))).size === list.length, 'paths must be unique')
+  .refine(
+    (list) => new Set(list.map((v) => `${v.sidecar ?? ''}:${mountPath(v.container)}`)).size === list.length,
+    'paths must be unique',
+  )
   .describe('Volumes the pod uses');
 
 const Protected = z.boolean().describe('Apps can never stop a protected pod');
@@ -128,6 +185,11 @@ const IdleStop = z
   .max(604_800)
   .nullable()
   .describe('Unused for this long, it stops on its own; null means never');
+const AutoStart = z.boolean().describe('After a restart of the server, the pod starts again if it was running before');
+const WakeOnVisit = z.boolean().describe('Whether opening its web page starts the pod');
+const OpenAccess = z
+  .boolean()
+  .describe('Whether its web page opens without signing in to Podkiln. Everyone who reaches the port can use it.');
 const ManualMB = z.number().int().min(1).nullable().describe('Memory set by hand; null means automatic');
 
 /** What a user sets on a pod. The template is copied, so later template edits do not change it. */
@@ -149,6 +211,9 @@ export const PodSpec = z.strictObject({
   idleLimitSec: IdleLimit.default(600),
   idleStopSec: IdleStop.default(null),
   manualMB: ManualMB.default(null),
+  autoStart: AutoStart.default(false),
+  wakeOnVisit: WakeOnVisit.default(true),
+  openAccess: OpenAccess.default(false),
   appId: z.uuid().optional().describe('Adds the new pod to the list of this app'),
 });
 export type PodSpec = z.infer<typeof PodSpec>;
@@ -160,8 +225,80 @@ export const PodPatch = z.strictObject({
   idleLimitSec: IdleLimit.optional(),
   idleStopSec: IdleStop.optional(),
   manualMB: ManualMB.optional(),
+  autoStart: AutoStart.optional(),
+  wakeOnVisit: WakeOnVisit.optional(),
+  openAccess: OpenAccess.optional(),
 });
 export type PodPatch = z.infer<typeof PodPatch>;
+
+/** A command as a list, so nothing is interpreted on the way. */
+export const ExecInput = z.strictObject({
+  command: z
+    .array(z.string().max(100_000))
+    .min(1)
+    .max(200)
+    .describe('Program and arguments. For pipes and variables, use a shell: ["/bin/sh", "-c", "..."].')
+    .meta({ examples: [['ls', '-la', '/']] }),
+  container: z.string().max(32).default(MAIN).describe('Name of a sidecar, or main for the program itself'),
+  timeoutSec: z.number().int().min(1).max(600).default(60).describe('How long to wait for the end'),
+});
+export type ExecInput = z.infer<typeof ExecInput>;
+
+/** `docker.io` stands for Docker Hub, whatever name somebody knows it by. */
+export const DOCKER_HUB = 'docker.io';
+const HUB_NAMES = ['docker.io', 'index.docker.io', 'registry-1.docker.io', 'hub.docker.com', 'registry.hub.docker.com'];
+export const registryHost = (host: string) => (HUB_NAMES.includes(host) ? DOCKER_HUB : host);
+
+/** The registry an image comes from. The first part is only a host if it looks like one, just as Docker sees it. */
+export function registryOf(image: string): string {
+  const [first = '', ...rest] = image.split('/');
+  const isHost = rest.length > 0 && (/[.:]/.test(first) || first === 'localhost');
+  return isHost ? registryHost(first.toLowerCase()) : DOCKER_HUB;
+}
+
+export const RegistryInput = z.strictObject({
+  host: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .max(255)
+    .regex(/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d{1,5})?$/)
+    .transform(registryHost)
+    .describe('Host name of the registry, as at the start of its images; docker.io for Docker Hub')
+    .meta({ examples: ['ghcr.io'] }),
+  username: z.string().trim().min(1).max(255).describe('User name'),
+  password: z
+    .string()
+    .min(1)
+    .max(20_000)
+    .optional()
+    .describe('Password or access token. Leave it out to keep the stored one.'),
+});
+export type RegistryInput = z.infer<typeof RegistryInput>;
+
+export const BuildInput = z.strictObject({
+  image: ImageRef.describe('Name with a tag the image gets').meta({ examples: ['my-tool:1'] }),
+  dockerfile: z
+    .string()
+    .trim()
+    .min(1)
+    .max(500)
+    .default('Dockerfile')
+    .describe('Path of the Dockerfile inside the repository or archive'),
+});
+export type BuildInput = z.infer<typeof BuildInput>;
+/** The address goes into the body: it may hold a token, and addresses of requests end up in logs. */
+export const GitBuildInput = BuildInput.extend({
+  git: z
+    .string()
+    .trim()
+    .max(2000)
+    .regex(/^https?:\/\/[^\s]+$/)
+    .describe('Git repository to build from, optionally with #branch or #branch:folder')
+    .meta({ examples: ['https://github.com/name/tool.git#main'] }),
+});
+export type GitBuildInput = z.infer<typeof GitBuildInput>;
+export type BuildState = 'running' | 'done' | 'failed' | 'cancelled';
 
 export const AppSpec = z.strictObject({
   name: Name,

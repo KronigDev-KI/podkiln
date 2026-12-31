@@ -126,3 +126,34 @@ describe('code to copy', () => {
       expect(() => new AsyncFunction(code('javascript', entry, 'http://h', entry === put ? sent : null))).not.toThrow();
   });
 });
+
+test('a call that takes a file says so, and its code sends one', () => {
+  const text = (name: string, required: boolean) => ({ in: 'query', name, required, schema: { type: 'string' } });
+  const file = { type: 'string', format: 'binary', description: 'An archive' };
+  const [build] = groups({
+    paths: {
+      '/builds': {
+        post: {
+          tags: ['images'],
+          security: [{ key: [] }],
+          parameters: [text('image', true), text('dockerfile', false)],
+          requestBody: { content: { 'application/x-tar': { schema: file } } },
+          responses: { '202': json(body) },
+        },
+      },
+    },
+  }).flatMap((g) => g.operations) as [Entry];
+  expect(build).toMatchObject({ body: null, upload: { type: 'application/x-tar', description: 'An archive' } });
+  expect(put.upload).toBeNull();
+  // What it cannot do without is shown even when it is missing.
+  expect(address(build, {})).toBe('/builds?image=<image>');
+  expect(address(build, { image: 'tool:1', dockerfile: 'a/b' })).toBe('/builds?image=tool%3A1&dockerfile=a%2Fb');
+
+  const url = 'http://h/builds?image=tool%3A1';
+  expect(code('curl', build, url, null)).toContain('-H "Content-Type: application/x-tar" \\\n  -T file.tar');
+  expect(code('python', build, url, null)).toContain('data=open("file.tar", "rb")');
+  const js = code('javascript', build, url, null);
+  expect(js).toContain("body: await openAsBlob('file.tar')");
+  const AsyncFunction = (async () => {}).constructor as new (text: string) => unknown;
+  expect(() => new AsyncFunction(js)).not.toThrow();
+});

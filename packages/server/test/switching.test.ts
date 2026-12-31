@@ -102,7 +102,13 @@ describe('what a pod says about itself', () => {
     const { templateId } = await k.pods.get(id);
     const spec = { image: 'example/tool:1', ports: [{ container: 1 }], env, modelRoles: ['text'] };
     await k.templates.update(templateId ?? '', { name: 'a', spec } as never);
-    expect((await k.pods.get(id)).template).toEqual({ env: [], modelRoles: [], memoryMB: 1000, volumes: [] });
+    expect((await k.pods.get(id)).template).toEqual({
+      env: [],
+      modelRoles: [],
+      memoryMB: 1000,
+      volumes: [],
+      sidecars: [],
+    });
     await k.pods.updateFromTemplate(id);
     const { template } = await k.pods.get(id);
     expect(template.modelRoles).toEqual(['text']);

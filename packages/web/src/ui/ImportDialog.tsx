@@ -1,5 +1,5 @@
 import { Dialog } from '@base-ui/react/dialog';
-import type { TemplateExport } from '@podkiln/shared';
+import type { EnvVar, TemplateExport, VolumeSpec } from '@podkiln/shared';
 import { type ReactNode, useState } from 'react';
 import { useI18n } from '../i18n/index.tsx';
 import { Button } from './kit.tsx';
@@ -20,13 +20,26 @@ export function ImportDialog({
   const f = t.templateForm;
   const lines = (items: string[]): ReactNode =>
     items.length ? items.map((x) => <code key={x}>{x}</code>) : t.common.none;
+  const folders = (list: VolumeSpec[]) =>
+    list.map((v) => `${v.host} → ${v.container}${v.readOnly ? ` (${f.readOnly})` : ''}`);
+  const env = (list: EnvVar[]) => list.map((e) => (e.value ? `${e.name}=${e.value}` : e.name));
   const rows: [string, ReactNode][] = [
     [f.image, <code key="i">{spec.image}</code>],
-    [f.volumes, lines(spec.volumes.map((v) => `${v.host} → ${v.container}${v.readOnly ? ` (${f.readOnly})` : ''}`))],
+    [f.volumes, lines(folders(spec.volumes))],
     [f.gpu, f.gpus[spec.gpu]],
     [f.ports, spec.ports.map((p) => p.container).join(', ')],
     [f.command, spec.command?.length ? <pre key="c">{spec.command.join(' ')}</pre> : t.common.none],
-    [f.env, lines(spec.env.map((e) => (e.value ? `${e.name}=${e.value}` : e.name)))],
+    [f.env, lines(env(spec.env))],
+    ...spec.sidecars.map((c): [string, ReactNode] => [
+      `${t.pods.container} ${c.name}`,
+      lines([
+        c.image,
+        ...folders(c.volumes),
+        ...(c.gpu === 'none' ? [] : [`${f.gpu}: ${f.gpus[c.gpu]}`]),
+        ...(c.command?.length ? [c.command.join(' ')] : []),
+        ...env(c.env),
+      ]),
+    ]),
   ];
   return (
     <Dialog.Root open onOpenChange={(open) => !open && onClose()}>

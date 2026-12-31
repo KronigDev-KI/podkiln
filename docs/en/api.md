@@ -22,11 +22,13 @@ Everything after it goes to the selected pod unchanged, including streaming and 
 
 ## 2. The port of a pod
 
-For web pages such as ComfyUI. Each pod with a web page has its own port. It accepts the browser that is signed in to the dashboard, or an API key as `Authorization: Bearer <key>`. A visit does not start the pod.
+For web pages such as ComfyUI. Each pod with a web page has its own port. It accepts the browser that is signed in to the dashboard, or an API key as `Authorization: Bearer <key>`. With **Page without the Podkiln login** in the form of the pod, it asks for neither.
+
+If the pod is off, only a person who opens the page in a browser starts it, and only if the pod [allows that](pods.md#opening-its-web-page). A program gets `503` with `pod_asleep`. To start a pod from a program, use the address of an app or the control API.
 
 ## 3. The control API
 
-For programs that choose the model themselves. Create a key under **Settings → API keys**. A key for one app sees only this app; the pods of others appear as occupied memory without a name. A key for everything may also manage templates, pods, volumes and models.
+For programs that choose the model themselves. Create a key under **Settings → API keys**. A key for one app sees only this app; the pods of others appear as occupied memory without a name. A key for everything may also manage templates, pods, volumes, images and models.
 
 ```bash
 export PODKILN=http://<machine>:7070/api/v1

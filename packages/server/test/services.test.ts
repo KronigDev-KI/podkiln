@@ -138,7 +138,9 @@ describe('templates, pods and apps', () => {
       templateId: t.id,
       volumes: [{ volumeId: chat.id, container: '/data' }],
     } as never);
-    expect(pod.volumes).toEqual([{ volumeId: chat.id, name: 'Chat Ü 1', container: '/data', readOnly: false }]);
+    expect(pod.volumes).toEqual([
+      { volumeId: chat.id, name: 'Chat Ü 1', container: '/data', readOnly: false, sidecar: null },
+    ]);
     const hosts = async (id: string) =>
       (await k.pods.resolve(id)).volumes.map((v) => [v.host.split(/[\\/]/).at(-1), v.container]);
     const folder = (v: { path: string }) => v.path.split('/').at(-1);
@@ -169,7 +171,7 @@ describe('templates, pods and apps', () => {
     await expect(k.volumes.remove(chat.id)).rejects.toMatchObject({ code: 'volume_in_use' });
 
     const set = (volumeId: string, container: string) =>
-      k.pods.setVolumes(pod.id, [{ volumeId, container, readOnly: false }]);
+      k.pods.setVolumes(pod.id, [{ volumeId, container, readOnly: false, sidecar: null }]);
     await expect(set(extra.id, '/m/')).rejects.toMatchObject({ code: 'path_taken' });
     await expect(set(crypto.randomUUID(), '/x')).rejects.toMatchObject({ code: 'volume_not_found' });
     expect((await set(extra.id, '/x/')).volumes).toMatchObject([{ name: '../..', container: '/x' }]);
