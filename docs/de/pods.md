@@ -59,7 +59,7 @@ Der Reiter **Logs** in den Einzelheiten zeigt, was das Programm schreibt. Schlä
 
 ## Die Webseite des Pods öffnen
 
-Hat im Template der erste Port eine Webseite, bekommt der Pod einen eigenen Port auf dem Server, und **Öffnen** führt dorthin. Die Seite funktioniert in dem Browser, der bei Podkiln angemeldet ist, oder mit einem API-Schlüssel. Sie zu öffnen startet den Pod nicht.
+Hat im Template der erste Port eine Webseite, bekommt der Pod einen eigenen Port auf dem Server, und **Öffnen** führt dorthin. Der Knopf steht bei jedem laufenden Pod in der Liste und in der Übersicht, außerdem in den Einzelheiten des Pods. Die Seite funktioniert in dem Browser, der bei Podkiln angemeldet ist, oder mit einem API-Schlüssel. Sie zu öffnen startet den Pod nicht.
 
 ## Einen Pod löschen
 

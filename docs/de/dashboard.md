@@ -4,7 +4,7 @@
 
 Die große Zahl ist der Speicher, den ein neuer Pod noch bekommen kann. Der Chip darunter zeigt den ganzen Rechner: Jede Zelle steht für gleich viel Speicher, meist 1 GB, und hat die Farbe des Pods, der sie benutzt. Blasse Zellen gehören dem System und der Reserve. Klick auf eine farbige Fläche, um diesen Pod zu öffnen.
 
-Daneben stehen Auslastung, Temperatur, Leistung und freier Plattenplatz, dazu ein Verlauf über eine Stunde, 24 Stunden oder 30 Tage. Weiter unten findest du die laufenden Pods, deine Apps und die letzten Ereignisse.
+Daneben stehen Auslastung, Temperatur, Leistung und freier Plattenplatz, dazu ein Verlauf über eine Stunde, 24 Stunden oder 30 Tage. Weiter unten findest du die laufenden Pods, deine Apps und die letzten Ereignisse. **Öffnen** neben einem Pod führt zur Webseite seines Programms, bei wenig Platz ist es der Pfeil.
 
 ## Zustände eines Pods
 

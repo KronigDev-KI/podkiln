@@ -1,9 +1,33 @@
+import { ArrowUpRight } from 'lucide-react';
 import { useState } from 'react';
 import { useI18n } from '../i18n/index.tsx';
 import type { PodView } from '../lib/data.ts';
 import { duration } from '../lib/format.ts';
 import { Button, Confirm, Glyph, State, useStateNote } from './kit.tsx';
 import { useAppState } from './state.tsx';
+
+/** Pod ports speak what the dashboard speaks: compose.https.yml puts both behind HTTPS. */
+const podUrl = (port: number) => `${location.protocol}//${location.hostname}:${port}/`;
+
+/** Leads to the web page of the program. Only while the pod runs, because a visit does not start it. */
+export function OpenPage({ pod, small = false }: { pod: PodView; small?: boolean }) {
+  const { t } = useI18n();
+  if (pod.port === null || pod.state !== 'ready') return null;
+  const url = podUrl(pod.port);
+  return (
+    <a
+      className={small ? 'b sm' : 'b'}
+      href={url}
+      title={url}
+      target="_blank"
+      rel="noreferrer"
+      aria-label={`${t.common.open}: ${pod.name}`}
+    >
+      <ArrowUpRight className="ic" aria-hidden />
+      <span>{t.common.open}</span>
+    </a>
+  );
+}
 
 /** The one thing to do with a pod in its current state. */
 export function PodAction({ pod, small = false }: { pod: PodView; small?: boolean }) {
@@ -97,7 +121,8 @@ export function PodTable({ pods, totalMB }: { pods: PodView[]; totalMB: number }
               <td className="r up">
                 {p.state === 'ready' && p.startedAt ? duration((Date.now() - Date.parse(p.startedAt)) / 1000, t) : ''}
               </td>
-              <td className="r act">
+              <td className="act">
+                <OpenPage pod={p} small />
                 <PodAction pod={p} small />
               </td>
             </tr>

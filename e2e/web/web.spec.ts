@@ -47,7 +47,8 @@ async function api(page: Page, method: string, path: string, data?: unknown): Pr
   expect(res.ok(), `${method} ${path}: ${res.status()}`).toBe(true);
   return res.status() === 204 ? null : res.json();
 }
-const pods = (page: Page) => api(page, 'GET', '/pods') as Promise<{ id: string; name: string; state: string }[]>;
+const pods = (page: Page) =>
+  api(page, 'GET', '/pods') as Promise<{ id: string; name: string; state: string; port: number }[]>;
 
 test.beforeEach(async ({ page }) => {
   // Back to the three pods every test starts with.
@@ -143,6 +144,29 @@ test('a pod shows its facts, log and variables', async ({ page, t }) => {
   await expect(page.getByText(t.pods.noEnv)).toBeVisible();
   await page.getByRole('tab', { name: t.pods.logs }).click();
   await expect(page.getByRole('tabpanel', { name: t.pods.logs })).not.toBeEmpty();
+});
+
+test('a running pod leads to its web page right from the list', async ({ page, t }) => {
+  const { port } = (await pods(page)).find((p) => p.name === 'Coder 32B') ?? {};
+  for (const path of ['/', '/pods']) {
+    await page.goto(path);
+    const link = row(page, 'Coder 32B').getByRole('link', { name: `${t.common.open}: Coder 32B` });
+    await expect(link).toHaveAttribute('href', `http://127.0.0.1:${port}/`);
+    await expect(link).toHaveAttribute('target', '_blank');
+  }
+  await expect(row(page, 'Video Studio').getByRole('link')).toHaveCount(0);
+  // Next to the apps the list is narrow, and nothing may stick out of it.
+  await page.goto('/');
+  for (const width of [390, 900, 1200, 1240, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(row(page, 'Coder 32B').getByRole('link')).toBeVisible();
+    const over = await page.locator('table.pods').evaluate((e) => e.scrollWidth - e.clientWidth);
+    expect(over, `${width}`).toBe(0);
+  }
+  await page.goto('/pods');
+  const opened = page.waitForEvent('popup');
+  await row(page, 'Coder 32B').getByRole('link').click();
+  await expect(await opened).toHaveURL(`http://127.0.0.1:${port}/`);
 });
 
 test('a template becomes a pod, and a stored secret survives saving', async ({ page, t }, info) => {

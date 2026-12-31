@@ -1,7 +1,7 @@
 import { Menu } from '@base-ui/react/menu';
 import { Tabs } from '@base-ui/react/tabs';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUpRight, Ellipsis, Pencil, RefreshCw, Trash2, X } from 'lucide-react';
+import { Ellipsis, Pencil, RefreshCw, Trash2, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n/index.tsx';
 import { api, request } from '../lib/api.ts';
@@ -9,12 +9,9 @@ import { type PodView, refresh, usePodViews, useTemplates } from '../lib/data.ts
 import { duration } from '../lib/format.ts';
 import { sseLines } from '../lib/stream.ts';
 import { ButtonLink, Confirm, Glyph, IconButton, State, useStateNote } from './kit.tsx';
-import { PodAction } from './PodTable.tsx';
+import { OpenPage, PodAction } from './PodTable.tsx';
 import { useAppState } from './state.tsx';
 import { useToast } from './toast.tsx';
-
-/** Pod ports speak what the dashboard speaks: compose.https.yml puts both behind HTTPS. */
-export const podUrl = (port: number) => `${location.protocol}//${location.hostname}:${port}/`;
 
 export function Inspector({ podId }: { podId: string }) {
   const { t } = useI18n();
@@ -112,12 +109,7 @@ export function Inspector({ podId }: { podId: string }) {
         <ButtonLink href={`/pods/${pod.id}`} icon={Pencil}>
           {t.common.edit}
         </ButtonLink>
-        {pod.port !== null && pod.state === 'ready' && (
-          <a className="b" href={podUrl(pod.port)} target="_blank" rel="noreferrer">
-            <ArrowUpRight className="ic" aria-hidden />
-            <span>{t.common.open}</span>
-          </a>
-        )}
+        <OpenPage pod={pod} />
       </footer>
       <Confirm
         open={asking}

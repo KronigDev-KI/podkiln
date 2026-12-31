@@ -2,6 +2,12 @@
 
 All notable changes to this project are written here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1] - 2026-12-31
+
+### Added
+
+- A button in the list of pods and in the overview that opens the web page of a running pod. Until now it was only in the details.
+
 ## [0.4.0] - 2026-12-30
 
 ### Added

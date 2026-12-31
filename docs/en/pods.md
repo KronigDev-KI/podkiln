@@ -59,7 +59,7 @@ The tab **Logs** in the details shows what the program writes. When a start fail
 
 ## Opening its web page
 
-If the template says that the first port has a web page, the pod gets its own port on the server, and **Open** leads there. The page works for the browser that is signed in to Podkiln, or with an API key. Opening it does not start the pod.
+If the template says that the first port has a web page, the pod gets its own port on the server, and **Open** leads there. The button is next to every running pod in the list and in the overview, and in the details of the pod. The page works for the browser that is signed in to Podkiln, or with an API key. Opening it does not start the pod.
 
 ## Deleting a pod
 

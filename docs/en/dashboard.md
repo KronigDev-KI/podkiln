@@ -4,7 +4,7 @@
 
 The big number is the memory a new pod can still have. Below it, the chip shows the whole machine: each cell stands for the same amount of memory, usually 1 GB, and has the colour of the pod that uses it. Pale cells belong to the system and the reserve. Click a coloured area to open that pod.
 
-Next to it you see the load, temperature, power and disk space, with a chart for one hour, 24 hours or 30 days. Further down are the running pods, your apps, and the latest events.
+Next to it you see the load, temperature, power and disk space, with a chart for one hour, 24 hours or 30 days. Further down are the running pods, your apps, and the latest events. **Open** next to a pod leads to the web page of its program, where there is little room it is the arrow.
 
 ## States of a pod
 
