@@ -157,11 +157,17 @@ test('a running pod leads to its web page right from the list', async ({ page, t
   await expect(row(page, 'Video Studio').getByRole('link')).toHaveCount(0);
   // Next to the apps the list is narrow, and nothing may stick out of it.
   await page.goto('/');
+  // Without a graphics card, drawing the chip again for every width takes seconds.
+  await page.addStyleTag({ content: '.hero { display: none }' });
   for (const width of [390, 900, 1200, 1240, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await expect(row(page, 'Coder 32B').getByRole('link')).toBeVisible();
-    const over = await page.locator('table.pods').evaluate((e) => e.scrollWidth - e.clientWidth);
-    expect(over, `${width}`).toBe(0);
+    // Measured at the edges, because the width of a container does not tell what sticks out of it.
+    const over = await page.locator('table.pods').evaluate((e) => {
+      const right = (x: typeof e) => x.getBoundingClientRect().right;
+      return Math.max(...[...e.querySelectorAll<typeof e>('a, button')].map(right)) - right(e);
+    });
+    expect(over, `${width}`).toBeLessThan(1);
   }
   await page.goto('/pods');
   const opened = page.waitForEvent('popup');
