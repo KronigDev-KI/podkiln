@@ -78,6 +78,8 @@ async function askForVideo(page: Page, t: Messages) {
 }
 
 test('every page fits the screen and speaks the language of the browser', async ({ page, t, locale }) => {
+  // More than thirty pages, each loaded anew.
+  test.slow();
   for (const path of PAGES) {
     await page.goto(path);
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
