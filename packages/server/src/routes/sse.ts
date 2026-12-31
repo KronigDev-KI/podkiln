@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import type { FastifyReply } from 'fastify';
 import { recheck } from '../auth/recheck.ts';
 
@@ -5,7 +6,7 @@ import { recheck } from '../auth/recheck.ts';
 export function openStream(
   reply: FastifyReply,
   allowed: () => Promise<unknown>,
-): { send(data: unknown): void; end(): void; closed: AbortSignal } {
+): { send(data: unknown): void; taken(): Promise<void>; end(): void; closed: AbortSignal } {
   const abort = new AbortController();
   reply.hijack();
   const { raw } = reply;
@@ -27,6 +28,10 @@ export function openStream(
   if (raw.destroyed) closed();
   return {
     send: (data) => write(`data: ${JSON.stringify(data)}\n\n`),
+    /** Waits until the client has read enough, for logs that are there already and longer than any buffer. */
+    taken: async () => {
+      if (raw.writableNeedDrain) await once(raw, 'drain', { signal: abort.signal }).catch(() => {});
+    },
     end: () => void raw.end(),
     closed: abort.signal,
   };

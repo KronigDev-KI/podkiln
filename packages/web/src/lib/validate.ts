@@ -29,7 +29,8 @@ export function validate<T>(schema: Schema<T>, value: unknown, t: Messages): { d
     else if (input === '' || input === null || input === undefined) text = i.required;
     else if (field === 'image') text = i.image;
     else if (field === 'slug') text = i.slug;
-    else if (field === 'webhookUrl' || field === 'git') text = i.url;
+    else if (field === 'webhookUrl') text = i.url;
+    else if (field === 'git') text = i.git;
     else if (field === 'host' && path.length === 1) text = i.registry;
     else if (field === 'name' && path.includes('sidecars')) text = i.containerName;
     // Pods and templates have other rules for the same name.

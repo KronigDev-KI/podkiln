@@ -227,7 +227,7 @@ export class PodService {
       .where(eq(pods.id, id));
   }
 
-  /** Whether the pod shall run as far as its owner is concerned. */
+  /** Whether the pod shall run, as far as anybody decided. */
   async setWanted(id: string, wanted: boolean): Promise<void> {
     await this.#db.update(pods).set({ wanted }).where(eq(pods.id, id));
   }

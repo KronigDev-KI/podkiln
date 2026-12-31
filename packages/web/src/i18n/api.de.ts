@@ -326,5 +326,6 @@ export const apiDe: Record<string, string> = {
   'Who started or stopped what': 'Wer was gestartet oder gestoppt hat',
   'message, image, video, audio, code or box': 'message, image, video, audio, code oder box',
   'pod.start, pod.stop, pod.failed or pod.exec': 'pod.start, pod.stop, pod.failed oder pod.exec',
-  'user, system or app: with the short name': 'user, system oder app: mit dem Kurznamen',
+  'user, system, visit for an opened web page, or app: with the short name':
+    'user, system, visit für eine aufgerufene Webseite oder app: mit dem Kurznamen',
 };

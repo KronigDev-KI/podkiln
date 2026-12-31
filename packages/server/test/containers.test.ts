@@ -175,6 +175,83 @@ describe('more containers in one pod', () => {
   });
 });
 
+describe('while the rest of a broken pod goes down', () => {
+  /** A pod whose container broke while the others need a moment to stop. */
+  async function broken() {
+    const pod = await make({ autoStart: true });
+    await k.ready(pod.id);
+    const down = Promise.withResolvers<void>();
+    const halt = k.sim.halt.bind(k.sim);
+    k.sim.halt = async (id) => {
+      await down.promise;
+      await halt(id);
+    };
+    k.sim.crash(pod.id, 1, 'db');
+    await expect.poll(() => state(pod.id)).toBe('stopping');
+    return { id: pod.id, down: () => down.resolve() };
+  }
+
+  test('it can be stopped, and then it is off for good', async () => {
+    const { id, down } = await broken();
+    const stop = k.coordinator.stopPod(id, 'user');
+    down();
+    await stop;
+    expect(await state(id)).toBe('stopped');
+    expect((await k.pods.row(id)).wanted).toBe(false);
+    expect(await k.sim.list()).toEqual([]);
+  });
+
+  test('a new request does not fail with it but starts it anew', async () => {
+    const { id, down } = await broken();
+    const r = await k.coordinator.request({ podId: id, origin: 'manual', policy: 'rule' });
+    expect(r.state).toBe('waiting');
+    down();
+    await k.coordinator.waitReady(r.id, AbortSignal.timeout(5000));
+    expect(await state(id)).toBe('ready');
+  });
+});
+
+describe('downloads', () => {
+  /** Holds back the first image until the test lets it go. */
+  function slowly() {
+    const pulled: string[] = [];
+    const first = Promise.withResolvers<void>();
+    k.sim.pull = async (image) => {
+      pulled.push(image);
+      await first.promise;
+    };
+    return { pulled, go: () => first.resolve() };
+  }
+  const settled = () => new Promise((r) => setTimeout(r, 50));
+
+  test('end with the image that is on its way when the pod is stopped', async () => {
+    const { pulled, go } = slowly();
+    const pod = await make();
+    await k.coordinator.request({ podId: pod.id, origin: 'manual', policy: 'rule' });
+    await expect.poll(() => pulled).toHaveLength(1);
+    await k.coordinator.stopPod(pod.id, 'user');
+    go();
+    await settled();
+    expect(pulled).toHaveLength(1);
+  });
+
+  test('end the same way when a start that still waits is withdrawn', async () => {
+    const other = await k.pod('other', 110_000);
+    await k.ready(other);
+    await k.pass(3600);
+    const { pulled, go } = slowly();
+    k.sim.hasImage = async () => false;
+    const pod = await make({}, { memoryMB: 100_000 });
+    const r = await k.coordinator.request({ podId: pod.id, origin: 'api', policy: 'rule' });
+    await expect.poll(() => pulled).toHaveLength(1);
+    await k.coordinator.cancel(r.id);
+    go();
+    await settled();
+    expect(pulled).toHaveLength(1);
+    expect(await state(other)).toBe('ready');
+  });
+});
+
 describe('after the machine was off', () => {
   const powerCut = async () => {
     await k.coordinator.close();
@@ -213,6 +290,35 @@ describe('after the machine was off', () => {
     await powerCut();
     await expect.poll(() => state(second)).toBe('ready');
     expect([await state(idle), await state(first)]).toEqual(['stopped', 'stopped']);
+  });
+
+  test('one that broke with the machine comes back, one that broke long before does not', async () => {
+    const auto = { autoStart: true };
+    const [before, now] = [await k.pod('before', 1000, auto), await k.pod('now', 1000, auto)];
+    await k.ready(before);
+    await k.ready(now);
+    k.sim.crash(before, 1);
+    await expect.poll(() => state(before)).toBe('error');
+    await k.pass(61);
+    k.sim.crash(now, 137);
+    await expect.poll(() => state(now)).toBe('error');
+    await powerCut();
+    await expect.poll(() => state(now)).toBe('ready');
+    expect(await state(before)).toBe('error');
+  });
+
+  test('the rule in the settings decides if they do not fit', async () => {
+    const [ran, other] = [await k.pod('ran', 100_000, { autoStart: true }), await k.pod('other', 100_000)];
+    await k.ready(ran);
+    await k.settings.set({ ...(await k.settings.get()), policy: 'ask' });
+    await k.coordinator.close();
+    await k.sim.close();
+    k = await k.restart();
+    await k.ready(other);
+    await k.pass(3600);
+    await k.coordinator.resume();
+    expect(k.coordinator.listOpen()).toMatchObject([{ podId: ran, state: 'needs_confirmation' }]);
+    expect(await state(other)).toBe('ready');
   });
 
   test('one that cannot start does not keep the others off', async () => {

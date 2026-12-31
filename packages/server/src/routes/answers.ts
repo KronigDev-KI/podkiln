@@ -307,7 +307,7 @@ export const MetricPoint = z.strictObject({
 export const AuditEntry = z.strictObject({
   id: z.number().int().describe('Number of the entry; hand it over as before for older ones'),
   at: at.describe('Time'),
-  actor: z.string().describe('user, system or app: with the short name'),
+  actor: z.string().describe('user, system, visit for an opened web page, or app: with the short name'),
   action: z.string().describe('pod.start, pod.stop, pod.failed or pod.exec'),
   podId: z.uuid().nullable().describe('Id of the pod'),
   podName: z.string().nullable().describe('Name of the pod at that time'),

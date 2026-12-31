@@ -3,6 +3,8 @@ import { PodkilnError, type Policy } from '@podkiln/shared';
 import type { LivePod } from '../coordinator/coordinator.ts';
 import type { Kiln } from '../kiln.ts';
 
+export const asleep = () => new PodkilnError('pod_asleep', 'The pod is not running');
+
 /** If the request comes from inside a pod, that pod works until the returned function is called. */
 export function beginCaller(kiln: Kiln, req: IncomingMessage): () => void {
   const caller = kiln.coordinator.podAt(req.socket.remoteAddress);
@@ -12,7 +14,7 @@ export function beginCaller(kiln: Kiln, req: IncomingMessage): () => void {
 /** Starts a pod and waits for it, up to the hold time. Then it says what is in the way. */
 export async function wakeAndWait(
   { coordinator, pods, settings }: Kiln,
-  input: { podId: string; appId?: string; policy: Policy },
+  input: { podId: string; appId?: string; policy: Policy; actor?: string },
   gone?: AbortSignal,
   onRequest?: (requestId: string) => void,
 ): Promise<LivePod> {
@@ -35,53 +37,80 @@ export async function wakeAndWait(
   }
 }
 
-/** What a visitor sees while the pod is not there: how far it is, or why it does not start. */
-export type Waiting = 'starting' | 'waiting' | 'asking';
-type Visit = { requestId: string | null; error: PodkilnError | null };
+/** What a visitor sees while the pod is not there. The page looks again under the id of its visit. */
+export type Waiting = { step: 'starting' | 'waiting' | 'asking'; visit: string };
+type Visit = { id: string; requestId: string | null };
+
+/** How long a waiting page can still learn why the pod did not start. */
+const REASON_MS = 600_000;
 
 /**
- * Starts pods whose page is opened. The page asks again every few seconds, and
- * all of that is one start: neither a new question to the owner each time nor
- * one per visitor.
+ * Starts pods whose page is opened. Only a person who opens it starts
+ * something. The waiting page looks again every few seconds, and a page nobody
+ * looks at any more must not bring back a pod that was stopped.
  */
 export class Visits {
   readonly #kiln: Kiln;
-  readonly #open = new Map<string, Visit>();
+  /** Starts that are going on, by pod. All visitors of a pod share one. */
+  readonly #running = new Map<string, Visit>();
+  /** Why a start did not work out, by visit. Several pages may be waiting for it. */
+  readonly #failed = new Map<string, PodkilnError>();
   constructor(kiln: Kiln) {
     this.#kiln = kiln;
   }
 
-  /** Throws the reason once if the start did not work out. The visit after that tries again. */
-  async next(podId: string): Promise<Waiting> {
-    const visit = this.#open.get(podId) ?? this.#begin(podId);
-    if (visit.error) {
-      this.#open.delete(podId);
-      throw visit.error;
-    }
-    const state = visit.requestId && (await this.#kiln.coordinator.get(visit.requestId)).state;
-    if (state === 'needs_confirmation') return 'asking';
-    return state === 'waiting' ? 'waiting' : 'starting';
+  /** Somebody opens the page. Strangers never stop a pod that is in use. */
+  open(podId: string, { stranger }: { stranger: boolean }): Promise<Waiting> {
+    return this.#show(this.#running.get(podId) ?? this.#begin(podId, stranger));
   }
 
-  #begin(podId: string): Visit {
-    const visit: Visit = { requestId: null, error: null };
-    this.#open.set(podId, visit);
-    void (async () => {
-      const { policy } = await this.#kiln.settings.get();
-      await wakeAndWait(this.#kiln, { podId, policy }, undefined, (id) => {
+  /** A waiting page looks again. Throws the reason if there is nothing left to wait for. */
+  async look(podId: string, id: string): Promise<Waiting> {
+    const running = this.#running.get(podId);
+    if (running) return this.#show(running);
+    const error = this.#failed.get(id);
+    if (error) throw error;
+    // Somebody else may have started it, or it got ready a moment ago.
+    const { state } = await this.#kiln.pods.row(podId);
+    if (state === 'starting' || state === 'ready') return { step: 'starting', visit: id };
+    if (state === 'queued') return { step: 'waiting', visit: id };
+    throw asleep();
+  }
+
+  async #show({ id, requestId }: Visit): Promise<Waiting> {
+    const state = requestId && (await this.#kiln.coordinator.get(requestId)).state;
+    const step = state === 'needs_confirmation' ? 'asking' : state === 'waiting' ? 'waiting' : 'starting';
+    return { step, visit: id };
+  }
+
+  #begin(podId: string, stranger: boolean): Visit {
+    const visit: Visit = { id: crypto.randomUUID(), requestId: null };
+    this.#running.set(podId, visit);
+    this.#start(podId, visit, stranger)
+      .catch((e) => {
+        if (!(e instanceof PodkilnError)) console.error('a visit could not start the pod:', e);
+        this.#failed.set(
+          visit.id,
+          e instanceof PodkilnError ? e : new PodkilnError('internal', 'Something went wrong'),
+        );
+        setTimeout(() => this.#failed.delete(visit.id), REASON_MS).unref();
+      })
+      .finally(() => this.#running.delete(podId));
+    return visit;
+  }
+
+  async #start(podId: string, visit: Visit, stranger: boolean): Promise<void> {
+    const { coordinator, settings } = this.#kiln;
+    const { policy } = await settings.get();
+    const input = { podId, policy: stranger && policy === 'replace' ? 'rule' : policy, actor: 'visit' } as const;
+    try {
+      await wakeAndWait(this.#kiln, input, undefined, (id) => {
         visit.requestId = id;
       });
-      this.#open.delete(podId);
-    })().catch((e) => {
-      // A large pod may load for longer than anybody is held. It goes on, and so does the page.
-      if (e instanceof PodkilnError && e.code === 'pod_starting') return this.#open.delete(podId);
-      if (!(e instanceof PodkilnError)) console.error('a visit could not start the pod:', e);
-      visit.error = e instanceof PodkilnError ? e : new PodkilnError('internal', 'Something went wrong');
-      // Nobody may be looking any more. Whoever comes later wants a new try, not an old error.
-      setTimeout(() => {
-        if (this.#open.get(podId) === visit) this.#open.delete(podId);
-      }, 30_000).unref();
-    });
-    return visit;
+    } catch (e) {
+      // A large pod may load for longer than a request is held. The page goes on waiting for the same start.
+      if (!(e instanceof PodkilnError) || e.code !== 'pod_starting' || !visit.requestId) throw e;
+      await coordinator.waitReady(visit.requestId, new AbortController().signal);
+    }
   }
 }

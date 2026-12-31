@@ -138,6 +138,6 @@ test('a registry is a host name, and a repository a complete address', () => {
   expect(sign('')).toEqual({ errors: { host: en.invalid.required } });
   expect(sign(' GHCR.io ')).toMatchObject({ data: { host: 'ghcr.io' } });
   expect(validate(GitBuildInput, { image: 'tool', git: 'github.com/name/tool' }, en)).toEqual({
-    errors: { image: en.invalid.image, git: en.invalid.url },
+    errors: { image: en.invalid.image, git: en.invalid.git },
   });
 });

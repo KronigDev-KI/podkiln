@@ -45,7 +45,7 @@ A pod runs until somebody stops it or another pod needs its memory. To keep it r
 
 ## After a restart of the server
 
-A restart of the server ends all pods. With **Start again after a restart of the server** in the form of the pod, it comes back by itself if it was running before. A pod that was off stays off, no matter whether you stopped it or it made room for another one. If not all of them fit, the [usual rule](memory.md#the-three-rules) decides.
+A restart of the server ends all pods. With **Start again after a restart of the server** in the form of the pod, it comes back by itself if it was running before. A pod that was off stays off, no matter whether you stopped it or it made room for another one. So does a pod that broke by itself more than a minute before. If not all of them fit, the [usual rule](memory.md#the-three-rules) decides.
 
 Without this setting, the first request to the app or the next visit to the page starts the pod.
 
@@ -87,9 +87,9 @@ If the template says that the first port has a web page, the pod gets its own po
 | Opening the page starts the pod | On by default. A waiting page appears until the pod is ready, then the program. If it is off, the page only says that the pod is not running.                                     |
 | Page without the Podkiln login  | Off by default. The page then works for the browser that is signed in to Podkiln, or with an API key. If it is on, everyone who reaches the address gets straight to the program. |
 
-Only a person who opens the page in a browser starts the pod. Requests of programs and a page that was left open do not. If the memory is short, the [rule in the settings](memory.md#the-three-rules) applies.
+Only a person who opens the page in a browser starts the pod. Requests of programs and a page that was left open do not: if you stop the pod while somebody waits for it, the waiting page says so and offers to start it again. If the memory is short, the [rule in the settings](memory.md#the-three-rules) applies.
 
-> Without the Podkiln login, everyone in your network can use the program and, if a visit starts it, also start the pod. Choose this only for programs that have a login of their own.
+> Without the Podkiln login, everyone in your network can use the program and, if a visit starts it, also start the pod. Unused pods may stop for that. A visitor who is not signed in to Podkiln never stops a pod that works, even with the rule **Always switch**. Choose this only for programs that have a login of their own.
 
 ## Deleting a pod
 

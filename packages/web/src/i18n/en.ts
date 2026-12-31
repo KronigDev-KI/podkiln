@@ -477,6 +477,7 @@ export const en = {
     mount: 'Enter a path like /data. System folders such as /proc are not possible.',
     mountTwice: 'Each volume needs its own path.',
     url: 'This has to be a complete http or https address.',
+    git: 'This has to be a complete http or https address. In a password, write @ as %40 and / as %2F.',
     summary: 'Some values need your attention.',
   },
   activity: {
@@ -485,6 +486,7 @@ export const en = {
     all: 'View all',
     more: 'Show older',
     you: 'You',
+    visit: 'Page opened',
     rule: 'Podkiln',
     app: 'App',
     started: 'started',

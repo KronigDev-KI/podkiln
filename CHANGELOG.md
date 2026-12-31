@@ -10,7 +10,7 @@ All notable changes to this project are written here. The format follows [Keep a
 - Sign-ins for registries, so pods and builds can use private images. The password is stored encrypted and only sent to its own registry.
 - A console in the details of a pod that runs commands in it, and `POST /api/admin/pods/:id/exec` for programs. The activity notes that there was a command, but not which one.
 - More containers in one pod, such as a database next to the program. They start first, share `127.0.0.1` with the program, and have their own image, variables, folders, volumes and logs.
-- Opening the web page of a pod starts it. The browser shows a waiting page until the program answers. Requests of programs and pages that were left open do not start anything.
+- Opening the web page of a pod starts it. The browser shows a waiting page until the program answers. Requests of programs and pages that were left open do not start anything, and a visitor who is not signed in never stops a pod that works. The activity shows such a start as **Page opened**.
 - Three settings per pod: whether opening its page starts it, whether its page works without the Podkiln login, and whether it starts again after a restart of the server.
 - Two more ways to see that a pod works: requests it sends through Podkiln itself, for example to a language model, and a processor load you set in the template.
 - `/api/admin/images` and `/api/admin/registries`. Pods accept `autoStart`, `wakeOnVisit` and `openAccess`, templates `sidecars` and `busyCpuPct`. The new error codes are `image_not_found`, `image_in_use`, `not_an_image`, `build_not_found`, `registry_not_found` and `registry_refused`.

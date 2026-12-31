@@ -1,5 +1,13 @@
 import { describe, expect, test } from 'vitest';
-import { exportTemplate, PodkilnError, registryOf, renderEnv, renderText, TemplateSpec } from '../src/index.ts';
+import {
+  exportTemplate,
+  listedImage,
+  PodkilnError,
+  registryOf,
+  renderEnv,
+  renderText,
+  TemplateSpec,
+} from '../src/index.ts';
 
 const base = { image: 'ghcr.io/acme/tool:1.2.3', adapter: 'generic', ports: [{ container: 8080 }] };
 
@@ -114,4 +122,18 @@ test.each([
   ['10.0.0.5:5000/a/b/tool:1', '10.0.0.5:5000'],
 ])('%s comes from %s', (image, host) => {
   expect(registryOf(image)).toBe(host);
+});
+
+const DIGEST = `sha256:${'a'.repeat(64)}`;
+test.each([
+  ['docker.io/library/tool:1', 'tool:1'],
+  ['library/tool:1', 'tool:1'],
+  ['index.docker.io/me/tool:1', 'me/tool:1'],
+  ['library/a/tool:1', 'library/a/tool:1'],
+  [`me/tool:1@${DIGEST}`, 'me/tool:1'],
+  [`me/tool@${DIGEST}`, `me/tool@${DIGEST}`],
+  ['GHCR.io/library/tool:1', 'ghcr.io/library/tool:1'],
+  [`localhost:5000/tool:1@${DIGEST}`, 'localhost:5000/tool:1'],
+])('%s is listed as %s', (image, name) => {
+  expect(listedImage(image)).toBe(name);
 });

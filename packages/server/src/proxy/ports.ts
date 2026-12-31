@@ -8,8 +8,8 @@ import { recheck } from '../auth/recheck.ts';
 import type { LivePod } from '../coordinator/coordinator.ts';
 import type { Kiln } from '../kiln.ts';
 import { clientGone, forward, isWebSocket, refuse, sendError, tunnel, watchClient, whileAllowed } from './forward.ts';
-import { isVisit, sendPage } from './page.ts';
-import { beginCaller, Visits } from './wake.ts';
+import { isVisit, sendBack, sendPage, visitIn } from './page.ts';
+import { asleep, beginCaller, Visits, type Waiting } from './wake.ts';
 
 /**
  * Web pages like ComfyUI expect to live at "/", so each pod with one gets its
@@ -58,7 +58,8 @@ export class PortManager {
       const gone = clientGone(res);
       this.#enter(podId, req)
         .then(async (live) => {
-          if (!live) return sendPage(req, res, await this.#visits.next(podId));
+          if (!live) return sendPage(req, res, await this.#wake(podId, req));
+          if (isVisit(req) && visitIn(req.url).visit !== null) return sendBack(req, res);
           const end = this.#track(live, req);
           await whileAllowed(
             () => this.#authorize(podId, req),
@@ -128,6 +129,14 @@ export class PortManager {
     return null;
   }
 
+  async #wake(podId: string, req: IncomingMessage): Promise<Waiting> {
+    const { visit } = visitIn(req.url);
+    if (visit !== null) return this.#visits.look(podId, visit);
+    const { openAccess } = await this.#kiln.pods.row(podId);
+    const stranger = openAccess && !(await this.#auth.check(sessionTokens(req.headers.cookie)));
+    return this.#visits.open(podId, { stranger });
+  }
+
   async #authorize(podId: string, req: IncomingMessage): Promise<void> {
     if ((await this.#kiln.pods.row(podId)).openAccess) return;
     const bearer = req.headers.authorization?.match(/^Bearer (pk_.+)$/i)?.[1];
@@ -148,5 +157,3 @@ export class PortManager {
     }
   }
 }
-
-const asleep = () => new PodkilnError('pod_asleep', 'The pod is not running');

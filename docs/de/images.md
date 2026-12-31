@@ -30,7 +30,7 @@ Gib die Adresse mit `https://` ein. Dahinter kann ein Branch, ein Tag oder ein O
 | `https://github.com/name/tool.git#dev`        | dem Branch `dev`                    |
 | `https://github.com/name/tool.git#dev:docker` | dem Ordner `docker` dieses Branches |
 
-Für ein privates Repository setzt du ein Token vor den Hostnamen: `https://<Token>@github.com/name/tool.git`. Podkiln benutzt es nur für diesen Build. Es wird nicht gespeichert und steht nicht im Log.
+Für ein privates Repository setzt du ein Token vor den Hostnamen: `https://<Token>@github.com/name/tool.git`. Podkiln benutzt es nur für diesen Build. Es wird nicht gespeichert und steht nicht im Log. Enthält ein Passwort `@` oder `/`, schreib dafür `%40` und `%2F`.
 
 ## Aus Dateien
 

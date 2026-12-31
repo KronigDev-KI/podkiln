@@ -69,6 +69,8 @@ type Live = {
   abort: AbortController;
   starting: Promise<void> | null;
   stopping: Promise<void> | null;
+  /** It broke, and its other containers are still going down. */
+  broken: boolean;
   worked: boolean;
   peakMB: number;
 };
@@ -95,6 +97,8 @@ export type CoordinatorDeps = {
 /** How long a request may wait with nothing in its way before it is called hopeless. */
 const HOPELESS_MS = 15_000;
 const RUNTIME_TIMEOUT_MS = 15_000;
+/** The server goes down soon after its pods. One that broke longer ago did so by itself and does not come back. */
+const BROKEN_MS = 60_000;
 
 const isOpen = (state: RequestState) => state === 'waiting' || state === 'needs_confirmation' || state === 'starting';
 const imagesOf = (pod: ResolvedPod) => [...new Set([pod.image, ...pod.sidecars.map((c) => c.image)])];
@@ -126,6 +130,8 @@ export class Coordinator {
   #closed = false;
   /** Pods that went down with the server and shall come back. */
   #resume: string[] = [];
+  /** When a pod broke, until it starts again or is given up. */
+  readonly #broken = new Map<string, number>();
 
   constructor(deps: CoordinatorDeps) {
     this.#d = deps;
@@ -157,6 +163,7 @@ export class Coordinator {
         // One broken pod must not keep the others from running. It is stopped, or it would hold memory unseen.
         console.error(`"${row.name}" cannot be taken over:`, asPodkilnError(e).message);
         await runtime.stop(row.id, 15).catch(() => {});
+        this.#broken.set(row.id, this.#d.now());
         await this.#setState(row.id, 'error', { error: asPodkilnError(e).code });
         continue;
       }
@@ -171,9 +178,12 @@ export class Coordinator {
   /** Starts what ran before the server went down. One pod that cannot start does not keep the others from it. */
   async resume(): Promise<void> {
     for (const podId of this.#resume.splice(0)) {
-      await this.request({ podId, origin: 'api', policy: 'rule', actor: 'system' }).catch((e) =>
-        console.error(`the pod ${podId} does not come back:`, asPodkilnError(e).message),
-      );
+      try {
+        const { policy } = await this.#d.settings.get();
+        await this.request({ podId, origin: 'api', policy, actor: 'system' });
+      } catch (e) {
+        console.error(`the pod ${podId} does not come back:`, asPodkilnError(e).message);
+      }
     }
   }
 
@@ -338,13 +348,19 @@ export class Coordinator {
     await this.#decide(async () => {
       for (const r of [...this.#open.values()]) if (r.podId === podId) await this.#settle(r, 'cancelled', 'cancelled');
     });
-    if (this.#live.has(podId)) {
+    const live = this.#live.get(podId);
+    if (live && !live.broken) {
       await this.#stop(podId, actor);
     } else {
-      // Nothing runs, but a crashed container may still be around for its log.
-      await this.#d.runtime.stop(podId, 0);
-      await this.#want(podId, false);
-      if ((await this.#d.pods.row(podId)).state === 'error') await this.#setState(podId, 'stopped');
+      await live?.stopping;
+      await this.#decide(async () => {
+        // Somebody may have started it anew meanwhile.
+        if (this.#live.has(podId)) return;
+        await this.#want(podId, false);
+        // Nothing runs, but a crashed container may still be around for its log.
+        await this.#d.runtime.stop(podId, 0);
+        if ((await this.#d.pods.row(podId)).state === 'error') await this.#setState(podId, 'stopped');
+      });
     }
     this.#lookAgain();
   }
@@ -459,6 +475,12 @@ export class Coordinator {
       const { idleStopSec } = await pods.row(podId);
       if (idleStopSec !== null && activity.idleSec(podId) >= idleStopSec)
         void this.#stop(podId, 'system', { idle: true }).catch(() => {});
+    }
+
+    for (const [podId, at] of this.#broken) {
+      if (this.#d.now() - at < BROKEN_MS) continue;
+      this.#broken.delete(podId);
+      if (!this.#live.has(podId)) await this.#want(podId, false);
     }
 
     await this.#decide(() => this.#evaluateAll());
@@ -614,6 +636,7 @@ export class Coordinator {
     const stops = stop.map((id) => this.#stop(id, r.actor, { madeRoomFor: podName }));
     for (const s of stops) s.catch(() => {}); // awaited in #bringUp
     await this.#setState(pod.id, 'starting');
+    this.#broken.delete(pod.id);
     await this.#want(pod.id, true);
     await this.#replaceOlder(r);
     await this.#update(r, { state: 'starting', proposal: [], blockers: [] });
@@ -649,7 +672,9 @@ export class Coordinator {
   async #pullFirst(r: OpenRequest, pod: ResolvedPod, inTheWay: string[]): Promise<void> {
     if (!r.pulling) {
       r.pulling = true;
-      this.#pull(pod)
+      const over = new AbortController();
+      r.settled.promise.catch(() => {}).finally(() => over.abort());
+      this.#pull(pod, over.signal)
         .then(
           () => {
             r.pulling = false;
@@ -666,14 +691,19 @@ export class Coordinator {
     await this.#update(r, { state: 'waiting', proposal: [], blockers: inTheWay });
   }
 
-  /** One image after the other. The progress counts them all, so it never jumps back. */
-  async #pull(pod: ResolvedPod): Promise<void> {
+  /**
+   * One image after the other. The progress counts them all, so it never jumps
+   * back. Once nobody wants the pod any more, no further image is loaded.
+   */
+  async #pull(pod: ResolvedPod, signal: AbortSignal): Promise<void> {
     const { runtime, events, authFor } = this.#d;
     const images = imagesOf(pod);
     for (const [i, image] of images.entries()) {
       const show = (percent: number) =>
         events.emit({ type: 'pull', podId: pod.id, percent: Math.floor((i * 100 + percent) / images.length) });
-      await runtime.pull(image, show, await authFor(image));
+      const auth = await authFor(image);
+      signal.throwIfAborted();
+      await runtime.pull(image, show, auth);
     }
   }
 
@@ -683,7 +713,7 @@ export class Coordinator {
     await Promise.all(stops);
     abort.signal.throwIfAborted();
     // The time limit starts after this, however large the image is.
-    await orAbort(this.#pull(pod), abort.signal);
+    await orAbort(this.#pull(pod, abort.signal), abort.signal);
     abort.signal.throwIfAborted();
     // Read again: folders may have changed during a long download.
     const { address, containerId, ip } = await runtime.start(await pods.resolve(pod.id), () =>
@@ -727,18 +757,29 @@ export class Coordinator {
   async #startFailed(live: Live, reason: unknown): Promise<void> {
     if (this.#closed || live.state === 'stopping') return;
     const error = asPodkilnError(reason);
-    const podId = live.pod.id;
-    // A crashed container stays, so its log can be read.
-    if (error.code !== 'pod_failed') await this.#d.runtime.stop(podId, 0).catch(() => {});
-    else if (live.pod.sidecars.length > 0) {
-      // The others still run and hold memory, so the pod stays on the books until they are down as well.
-      live.state = 'stopping';
-      live.stopping = this.#d.runtime.halt(podId, live.pod.graceSec).catch(() => {});
-      await live.stopping;
+    if (error.code !== 'pod_failed') {
+      await this.#d.runtime.stop(live.pod.id, 0).catch(() => {});
+      return this.#giveUp(live, error);
     }
+    // A crashed container stays, so its log can be read.
+    if (live.pod.sidecars.length === 0) return this.#giveUp(live, error);
+    // The others still run and hold memory, so the pod stays on the books until they are down as well.
+    live.state = 'stopping';
+    live.broken = true;
+    live.stopping = (async () => {
+      await this.#setState(live.pod.id, 'stopping');
+      await this.#d.runtime.halt(live.pod.id, live.pod.graceSec).catch(() => {});
+      await this.#giveUp(live, error);
+    })();
+    await live.stopping;
+  }
+
+  async #giveUp(live: Live, error: PodkilnError): Promise<void> {
+    const podId = live.pod.id;
     this.#live.delete(podId);
-    // Listed now: a request that comes later starts the pod anew.
-    const affected = [...this.#open.values()].filter((r) => r.podId === podId);
+    this.#broken.set(podId, this.#d.now());
+    // Only what waited for this start. A request that came while the rest went down starts the pod anew.
+    const affected = [...this.#open.values()].filter((r) => r.podId === podId && r.state === 'starting');
     await this.#setState(podId, 'error', { error: error.code });
     await this.#note({
       actor: 'system',
@@ -802,6 +843,7 @@ export class Coordinator {
       abort: new AbortController(),
       starting: null,
       stopping: null,
+      broken: false,
       worked: false,
       peakMB: 0,
     };

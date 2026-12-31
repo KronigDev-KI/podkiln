@@ -45,7 +45,7 @@ Ein Pod läuft, bis ihn jemand stoppt oder ein anderer Pod seinen Speicher brauc
 
 ## Nach einem Neustart des Servers
 
-Ein Neustart des Servers beendet alle Pods. Mit **Nach einem Neustart des Servers wieder starten** im Formular des Pods kommt er von selbst zurück, wenn er vorher lief. War er aus, bleibt er aus, egal ob du ihn gestoppt hast oder er einem anderen Platz gemacht hat. Passen nicht alle in den Speicher, entscheidet die [übliche Regel](memory.md#die-drei-regeln).
+Ein Neustart des Servers beendet alle Pods. Mit **Nach einem Neustart des Servers wieder starten** im Formular des Pods kommt er von selbst zurück, wenn er vorher lief. War er aus, bleibt er aus, egal ob du ihn gestoppt hast oder er einem anderen Platz gemacht hat. Aus bleibt auch ein Pod, der mehr als eine Minute vorher von selbst abgestürzt ist. Passen nicht alle in den Speicher, entscheidet die [übliche Regel](memory.md#die-drei-regeln).
 
 Ohne diese Einstellung startet den Pod die erste Anfrage an die App oder der nächste Aufruf seiner Seite.
 
@@ -87,9 +87,9 @@ Hat im Template der erste Port eine Webseite, bekommt der Pod einen eigenen Port
 | Seite aufrufen startet den Pod | Standardmäßig an. Bis der Pod bereit ist, erscheint eine Warteseite, danach das Programm. Ist es aus, sagt die Seite nur, dass der Pod nicht läuft.                                                 |
 | Seite ohne Podkiln-Anmeldung   | Standardmäßig aus. Dann funktioniert die Seite in dem Browser, der bei Podkiln angemeldet ist, oder mit einem API-Schlüssel. Ist es an, kommt jeder, der die Adresse erreicht, direkt zum Programm. |
 
-Nur ein Mensch, der die Seite im Browser aufruft, startet den Pod. Anfragen von Programmen und eine offen gelassene Seite tun das nicht. Reicht der Speicher nicht, gilt die [Regel aus den Einstellungen](memory.md#die-drei-regeln).
+Nur ein Mensch, der die Seite im Browser aufruft, startet den Pod. Anfragen von Programmen und eine offen gelassene Seite tun das nicht: Stoppst du den Pod, während jemand auf ihn wartet, sagt die Warteseite das und bietet an, ihn wieder zu starten. Reicht der Speicher nicht, gilt die [Regel aus den Einstellungen](memory.md#die-drei-regeln).
 
-> Ohne Podkiln-Anmeldung kann jeder in deinem Netz das Programm benutzen und, wenn ein Aufruf ihn startet, auch den Pod starten. Nimm das nur für Programme, die eine eigene Anmeldung haben.
+> Ohne Podkiln-Anmeldung kann jeder in deinem Netz das Programm benutzen und, wenn ein Aufruf ihn startet, auch den Pod starten. Dafür dürfen unbenutzte Pods stoppen. Wer nicht bei Podkiln angemeldet ist, stoppt nie einen Pod, der gerade arbeitet, auch nicht bei der Regel **Immer wechseln**. Nimm das nur für Programme, die eine eigene Anmeldung haben.
 
 ## Einen Pod löschen
 

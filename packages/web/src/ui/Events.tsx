@@ -15,6 +15,7 @@ export function Events({ entries }: { entries: AuditEntry[] }) {
   };
   const who = (actor: string) => {
     if (actor === 'user') return t.activity.you;
+    if (actor === 'visit') return t.activity.visit;
     const slug = actor.startsWith('app:') ? actor.slice(4) : null;
     return slug ? (apps?.find((a) => a.slug === slug)?.name ?? slug) : t.activity.rule;
   };

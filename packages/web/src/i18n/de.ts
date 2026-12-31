@@ -480,6 +480,7 @@ export const de: Messages = {
     mount: 'Gib einen Pfad wie /data ein. Systemordner wie /proc gehen nicht.',
     mountTwice: 'Jedes Volume braucht einen eigenen Pfad.',
     url: 'Das muss eine vollständige Adresse mit http oder https sein.',
+    git: 'Das muss eine vollständige Adresse mit http oder https sein. Schreib in einem Passwort @ als %40 und / als %2F.',
     summary: 'Einige Werte brauchen noch deine Aufmerksamkeit.',
   },
   activity: {
@@ -488,6 +489,7 @@ export const de: Messages = {
     all: 'Alle ansehen',
     more: 'Ältere anzeigen',
     you: 'Du',
+    visit: 'Seite aufgerufen',
     rule: 'Podkiln',
     app: 'App',
     started: 'gestartet',

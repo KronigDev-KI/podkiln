@@ -1,5 +1,5 @@
 import type { Readable } from 'node:stream';
-import { type BuildInput, type BuildState, PodkilnError, type TemplateSpec } from '@podkiln/shared';
+import { type BuildInput, type BuildState, listedImage, PodkilnError, type TemplateSpec } from '@podkiln/shared';
 import type { Db } from '../db/client.ts';
 import { pods, templates } from '../db/schema.ts';
 import type { EventBus } from '../events.ts';
@@ -39,7 +39,7 @@ const view = ({ id, image, source, state, error, startedAt, endedAt }: Build) =>
 });
 /** An address can carry a token for a private repository, and the log may repeat it. */
 const loginIn = (url: string) => /^https?:\/\/([^/@]*@)/.exec(url)?.[1] ?? '';
-const imagesIn = (spec: TemplateSpec) => [spec.image, ...spec.sidecars.map((c) => c.image)];
+const imagesIn = (spec: TemplateSpec) => [spec.image, ...spec.sidecars.map((c) => c.image)].map(listedImage);
 
 /** The images on this machine: from registries, from files, or built here. */
 export class ImageService {
@@ -62,7 +62,7 @@ export class ImageService {
       images: images
         .flatMap(({ id, tags, sizeBytes, createdAt }) =>
           tags.map((name) => {
-            const { pods = [], templates = [] } = uses.get(name) ?? {};
+            const { pods = [], templates = [] } = uses.get(listedImage(name)) ?? {};
             return { id, name, sizeBytes, createdAt, pods, templates };
           }),
         )
@@ -72,9 +72,12 @@ export class ImageService {
   }
 
   async remove(image: string): Promise<void> {
-    const { pods = [], templates = [] } = (await this.#uses()).get(image) ?? {};
+    const { pods = [], templates = [] } = (await this.#uses()).get(listedImage(image)) ?? {};
     const user = pods[0] ?? templates[0];
     if (user) throw new PodkilnError('image_in_use', `"${user.name}" uses this image`, { image });
+    // By its id, an image would be gone although somebody uses one of its names.
+    const known = (await this.#runtime.images()).some((i) => i.tags.some((t) => listedImage(t) === listedImage(image)));
+    if (!known) throw new PodkilnError('image_not_found', 'No such image', { image });
     await this.#runtime.removeImage(image);
     this.#changed();
   }
@@ -143,8 +146,10 @@ export class ImageService {
     signal.addEventListener('abort', () => gone.resolve(), { once: true });
     for (let next = 0; !signal.aborted; ) {
       const { news } = build;
-      yield* build.lines.slice(Math.max(0, next - build.dropped));
+      // Counted before the reader gets them, because more can arrive while it is busy.
+      const lines = build.lines.slice(Math.max(0, next - build.dropped));
       next = build.dropped + build.lines.length;
+      yield* lines;
       if (build.news !== news) continue;
       if (build.state !== 'running') return;
       await Promise.race([news.promise, gone.promise]);

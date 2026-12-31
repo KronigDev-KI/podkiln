@@ -413,8 +413,10 @@ export function adminRoutes(kiln: Kiln, keys: KeyService, guard: Guard, ports: P
               tail: 500,
               follow: true,
               signal: stream.closed,
-            }))
+            })) {
               stream.send(line);
+              await stream.taken();
+            }
           } finally {
             stream.end();
           }
@@ -744,7 +746,10 @@ export function adminRoutes(kiln: Kiln, keys: KeyService, guard: Guard, ports: P
           images.find(req.params.id);
           const stream = openStream(reply, () => guard.admin(req));
           try {
-            for await (const line of images.log(req.params.id, stream.closed)) stream.send(line);
+            for await (const line of images.log(req.params.id, stream.closed)) {
+              stream.send(line);
+              await stream.taken();
+            }
           } finally {
             stream.end();
           }

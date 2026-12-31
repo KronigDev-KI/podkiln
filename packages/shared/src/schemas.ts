@@ -249,11 +249,22 @@ export const DOCKER_HUB = 'docker.io';
 const HUB_NAMES = ['docker.io', 'index.docker.io', 'registry-1.docker.io', 'hub.docker.com', 'registry.hub.docker.com'];
 export const registryHost = (host: string) => (HUB_NAMES.includes(host) ? DOCKER_HUB : host);
 
-/** The registry an image comes from. The first part is only a host if it looks like one, just as Docker sees it. */
-export function registryOf(image: string): string {
+/** The first part is only a host if it looks like one, just as Docker sees it. */
+function splitImage(image: string): { host: string; path: string } {
   const [first = '', ...rest] = image.split('/');
   const isHost = rest.length > 0 && (/[.:]/.test(first) || first === 'localhost');
-  return isHost ? registryHost(first.toLowerCase()) : DOCKER_HUB;
+  return isHost ? { host: registryHost(first.toLowerCase()), path: rest.join('/') } : { host: DOCKER_HUB, path: image };
+}
+
+/** The registry an image comes from. */
+export const registryOf = (image: string) => splitImage(image).host;
+
+/** The name Docker lists an image under, however it was written: `docker.io/library/redis:8` is `redis:8`. */
+export function listedImage(image: string): string {
+  const { host, path } = splitImage(image);
+  // With a tag and a digest, the list shows the tag.
+  const name = path.replace(/(:[\w.-]+)@sha256:[a-f0-9]{64}$/, '$1');
+  return host === DOCKER_HUB ? name.replace(/^library\/(?=[^/]+$)/, '') : `${host}/${name}`;
 }
 
 export const RegistryInput = z.strictObject({
@@ -293,7 +304,9 @@ export const GitBuildInput = BuildInput.extend({
     .string()
     .trim()
     .max(2000)
-    .regex(/^https?:\/\/[^\s]+$/)
+    // A second @, or one after a slash, belongs to a password. Written like that, nobody could tell where it ends.
+    .regex(/^https?:\/\/(?:[^\s/@#]+@)?[^\s@#]+(?:#\S*)?$/)
+    .refine(URL.canParse)
     .describe('Git repository to build from, optionally with #branch or #branch:folder')
     .meta({ examples: ['https://github.com/name/tool.git#main'] }),
 });

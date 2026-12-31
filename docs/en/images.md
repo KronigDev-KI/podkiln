@@ -30,7 +30,7 @@ Enter the address with `https://`. A branch, a tag or a folder can follow it:
 | `https://github.com/name/tool.git#dev`        | the branch `dev`                   |
 | `https://github.com/name/tool.git#dev:docker` | the folder `docker` of this branch |
 
-For a private repository, put a token in front of the host name: `https://<token>@github.com/name/tool.git`. Podkiln uses it only for this build. It does not store it and leaves it out of the log.
+For a private repository, put a token in front of the host name: `https://<token>@github.com/name/tool.git`. Podkiln uses it only for this build. It does not store it and leaves it out of the log. If a password contains `@` or `/`, write `%40` and `%2F` instead.
 
 ## From files
 

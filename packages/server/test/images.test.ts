@@ -50,6 +50,21 @@ describe('images', () => {
     expect(await names()).toEqual(['example/comfyui:1', 'example/storyteller:2']);
   });
 
+  test('count as used however their name is written, and only go by name', async () => {
+    await send('/images/builds/files?image=redis:8', Buffer.alloc(1));
+    await expect.poll(names).toContain('redis:8');
+    await s.admin('POST', '/templates', { name: 'Cache', spec: spec({ image: 'docker.io/library/redis:8' }) });
+    const { images } = (await s.admin('GET', '/images')).body;
+    expect(images.find((i: { name: string }) => i.name === 'redis:8').templates).toMatchObject([{ name: 'Cache' }]);
+    for (const [name, code] of [
+      ['redis:8', 'image_in_use'],
+      ['docker.io/redis:8', 'image_in_use'],
+      ['sha256:redis:8', 'image_not_found'],
+    ])
+      expect((await s.admin('DELETE', `/images?image=${name}`)).body.error.code, name).toBe(code);
+    expect(await names()).toContain('redis:8');
+  });
+
   test('come from a file, whatever its type is called', async () => {
     for (const type of [null, 'application/x-tar', 'application/json']) {
       const res = await send('/images/import', Buffer.alloc(3000, 1), type ? { 'content-type': type } : {});
@@ -120,6 +135,47 @@ describe('building', () => {
       'there is no Dockerfile in https://git.example/tool.git',
     ]);
     expect(s.log()).not.toContain('hush');
+  });
+
+  test('refuses an address in which a password could not be told from the rest', async () => {
+    const at = (git: string) => s.admin('POST', '/images/builds', { image: 'a:1', git });
+    for (const git of [
+      'https://me:hu@sh@git.example/tool.git',
+      'https://me:hu/sh@git.example/tool.git',
+      'https://me/hush@git.example/tool.git',
+      'https://me:hu#sh@git.example/tool.git',
+    ])
+      expect((await at(git)).status, git).toBe(400);
+    expect(s.log()).not.toContain('sh@');
+    const { body } = await at('https://me:hu%40sh@git.example/tool.git#tool@1.0');
+    expect(body.source).toBe('https://git.example/tool.git#tool@1.0');
+  });
+
+  test('keeps the whole log, also when much is there already or more comes while somebody reads', async () => {
+    const line = 'x'.repeat(2000);
+    let more = (_: string) => {};
+    s.k.sim.build = async (_source, onLine, signal) => {
+      more = onLine;
+      for (let i = 0; i < 5000; i++) onLine(line);
+      await new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+    };
+    const { body } = await s.admin('POST', '/images/builds', GIT);
+    const reader = s.k.images.log(body.id, new AbortController().signal);
+    await reader.next();
+    more('late');
+    await s.admin('DELETE', `/images/builds/${body.id}`);
+    let last = '';
+    for await (const l of reader) last = l;
+    expect(last).toBe('late');
+    const base = await s.listen();
+    const log = await fetch(`${base}/api/admin/images/builds/${body.id}/log`, {
+      headers: { cookie: await s.login() },
+    });
+    // Far more than any buffer holds, for a reader that takes its time.
+    await new Promise((r) => setTimeout(r, 100));
+    const text = await log.text();
+    expect(text.match(/^data: /gm)).toHaveLength(5000);
+    expect(text).toContain('late');
   });
 
   test('needs something to build from, and a name with a tag', async () => {
