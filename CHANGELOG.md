@@ -2,6 +2,13 @@
 
 All notable changes to this project are written here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.1] - 2027-01-01
+
+### Fixed
+
+- A pod is no longer charged with the memory of a neighbour. When a pod with a large model stopped, its memory was not free at once, and what was still taken was noted as the measured need of the pod that was left. A small program could end up with 40 GB that way, and Podkiln wanted to stop it to make room. Podkiln now measures only when a pod has been alone for 30 seconds.
+- Measured values above the estimate are forgotten once with this update, because they may come from that mistake. They are measured again the next time the pod works alone. Values set by hand stay.
+
 ## [0.5.0] - 2026-12-31
 
 ### Added

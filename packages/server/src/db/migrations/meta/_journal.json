@@ -43,6 +43,13 @@
       "when": 1798717950611,
       "tag": "0005_lyrical_rage",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798824544871,
+      "tag": "0006_honest_peaks",
+      "breakpoints": true
     }
   ]
 }

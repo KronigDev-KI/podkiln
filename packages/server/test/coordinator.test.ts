@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { eq } from 'drizzle-orm';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { readFile } from 'node:fs/promises';
+import { eq, sql } from 'drizzle-orm';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { audit, pods } from '../src/db/schema.ts';
 import { type TestKiln, testKiln } from './helpers/kiln.ts';
 
@@ -221,6 +222,50 @@ describe('measuring', () => {
     k.busy.add(a);
     await k.pass(5);
     expect((await k.pods.get(a)).need).toEqual({ mb: 52_000, source: 'measured' });
+  });
+
+  test('does not count what a neighbour that just stopped still holds', async () => {
+    const [small, big] = [await k.pod('small', 1000), await k.pod('big', 60_000)];
+    await k.ready(small);
+    await k.ready(big);
+    k.busy.add(small);
+    k.sim.podsUsedMB = () => 54_000;
+    await k.pass(5);
+    await k.coordinator.stopPod(big, 'user');
+    // The driver gives back tens of gigabytes only bit by bit.
+    k.sim.podsUsedMB = () => 40_000;
+    await k.pass(5);
+    expect((await k.pods.get(small)).need).toEqual({ mb: 1000, source: 'estimate' });
+    expect((await k.coordinator.memory()).pods).toMatchObject([{ podId: small, usedMB: 1000 }]);
+    k.sim.podsUsedMB = () => 1200;
+    await k.pass(60);
+    expect((await k.pods.get(small)).need).toEqual({ mb: 1200, source: 'measured' });
+  });
+
+  test('does not count a neighbour that leaves while the memory is being read', async () => {
+    const [small, big] = [await k.pod('small', 1000), await k.pod('big', 60_000)];
+    await k.ready(small);
+    await k.ready(big);
+    k.busy.add(small);
+    await k.pass(60);
+    const read = k.probe.read.bind(k.probe);
+    vi.spyOn(k.probe, 'read').mockImplementationOnce(async () => {
+      const sample = await read();
+      await k.coordinator.stopPod(big, 'user');
+      return { ...sample, memory: { ...sample.memory, gpuUsedMB: 54_000 } };
+    });
+    await k.pass(1);
+    expect((await k.pods.get(small)).need).toEqual({ mb: 1000, source: 'estimate' });
+  });
+
+  test('the update forgets what was measured too high before, and keeps the rest', async () => {
+    const [wrong, fine] = [await k.pod('wrong', 1000), await k.pod('fine', 60_000)];
+    await k.pods.recordPeak(wrong, 40_583);
+    await k.pods.recordPeak(fine, 52_000);
+    const file = new URL('../src/db/migrations/0006_honest_peaks.sql', import.meta.url);
+    await k.db.execute(sql.raw(await readFile(file, 'utf8')));
+    expect((await k.pods.get(wrong)).need).toEqual({ mb: 1000, source: 'estimate' });
+    expect((await k.pods.get(fine)).need).toEqual({ mb: 52_000, source: 'measured' });
   });
 });
 

@@ -24,7 +24,7 @@ Pods also start by themselves when a request arrives at the address of an [app](
 | measured    | Highest use Podkiln has seen while this pod was running alone and worked |
 | set by hand | Your own value. It always wins.                                          |
 
-Leave it on automatic at first. Podkiln learns from every run. Set it by hand if a program takes more memory later than Podkiln could see.
+Leave it on automatic at first. Podkiln learns from every run. After another pod stopped, it waits 30 seconds with measuring until that memory is free. Set it by hand if a program takes more memory later than Podkiln could see.
 
 ## When memory is short
 

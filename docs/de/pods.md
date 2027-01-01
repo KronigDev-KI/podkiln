@@ -24,7 +24,7 @@ Pods starten auch von selbst, wenn eine Anfrage an die Adresse einer [App](apps.
 | gemessen         | Höchster Verbrauch, den Podkiln gesehen hat, während dieser Pod allein lief und arbeitete |
 | von Hand gesetzt | Dein eigener Wert. Er gilt immer.                                                         |
 
-Lass es zuerst auf automatisch. Podkiln lernt aus jedem Lauf. Setz den Wert von Hand, wenn ein Programm später mehr Speicher braucht, als Podkiln sehen konnte.
+Lass es zuerst auf automatisch. Podkiln lernt aus jedem Lauf. Hat gerade ein anderer Pod gestoppt, wartet es 30 Sekunden mit dem Messen, bis dessen Speicher frei ist. Setz den Wert von Hand, wenn ein Programm später mehr Speicher braucht, als Podkiln sehen konnte.
 
 ## Bei Speichermangel
 

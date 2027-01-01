@@ -99,6 +99,8 @@ const HOPELESS_MS = 15_000;
 const RUNTIME_TIMEOUT_MS = 15_000;
 /** The server goes down soon after its pods. One that broke longer ago did so by itself and does not come back. */
 const BROKEN_MS = 60_000;
+/** A driver gives back the memory of a stopped pod bit by bit. Until then it is nobody's, least of all the pod's that is left. */
+const RELEASE_MS = 30_000;
 
 const isOpen = (state: RequestState) => state === 'waiting' || state === 'needs_confirmation' || state === 'starting';
 const imagesOf = (pod: ResolvedPod) => [...new Set([pod.image, ...pod.sidecars.map((c) => c.image)])];
@@ -132,6 +134,8 @@ export class Coordinator {
   #resume: string[] = [];
   /** When a pod broke, until it starts again or is given up. */
   readonly #broken = new Map<string, number>();
+  /** When the last pod let go of the machine. */
+  #leftAt = Number.NEGATIVE_INFINITY;
 
   constructor(deps: CoordinatorDeps) {
     this.#d = deps;
@@ -458,11 +462,12 @@ export class Coordinator {
       if (l) l.worked = true;
     }
 
+    const readAt = this.#d.now();
     const { memory } = await probe.read();
     const [only] = this.#live;
     this.#noteBaseline(memory);
-    if (only && this.#live.size === 1 && only[1].state === 'ready') {
-      // Alone on the GPU, so everything above the baseline belongs to this pod.
+    if (only && this.#live.size === 1 && only[1].state === 'ready' && readAt - this.#leftAt >= RELEASE_MS) {
+      // Alone on the GPU, and not just since a moment ago, so everything above the baseline belongs to this pod.
       const [podId, l] = only;
       l.peakMB = Math.max(l.peakMB, memory.gpuUsedMB - (this.#baseline?.gpuMB ?? 0));
       l.claimMB = Math.max(l.claimMB, l.peakMB);
@@ -776,7 +781,7 @@ export class Coordinator {
 
   async #giveUp(live: Live, error: PodkilnError): Promise<void> {
     const podId = live.pod.id;
-    this.#live.delete(podId);
+    this.#leave(podId);
     this.#broken.set(podId, this.#d.now());
     // Only what waited for this start. A request that came while the rest went down starts the pod anew.
     const affected = [...this.#open.values()].filter((r) => r.podId === podId && r.state === 'starting');
@@ -818,7 +823,7 @@ export class Coordinator {
     await live.starting;
     try {
       await this.#d.runtime.stop(id, graceSec);
-      this.#live.delete(id);
+      this.#leave(id);
       await this.#setState(id, 'stopped', { address: null, containerId: null });
     } catch (e) {
       // It still holds its memory, so it stays on the books and can be stopped again.
@@ -830,6 +835,11 @@ export class Coordinator {
       throw e;
     }
     this.#lookAgain();
+  }
+
+  #leave(podId: string): void {
+    this.#live.delete(podId);
+    this.#leftAt = this.#d.now();
   }
 
   #addLive(pod: ResolvedPod, claimMB: number): Live {
